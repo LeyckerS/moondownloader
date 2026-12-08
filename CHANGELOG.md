@@ -13,6 +13,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- **datanodes.to links download again after the site's redesign.** Step 2 is now a
+  two-lane panel: "Free download" beside a Premium lane whose link reads "Download now".
+  The step-2 finder pressed "Free download", and once that button turned into a countdown
+  the only label left that read like a download was the Premium link, so it pressed that
+  too. The tab left for `/premium` and every datanodes link failed after the 7-minute
+  step-2 budget. A control that navigates (a link with a real `href`) or is labelled
+  Premium or torrent is never pressed now, and only the first line of a label counts,
+  since the buttons carry a subtitle. The file URL now comes back as JSON from the page's
+  own `download2` POST, after which the page navigates to it: the extractor takes it from
+  that answer or that navigation, whatever the file host's URL looks like, and an answer
+  without a URL ends the attempt at once. Measured on the live site: extraction in about
+  15 s, and a 13,025,749-byte test file downloaded through `moon_cli.py` matching the
+  size the page advertises.
+- **datanodes extraction keeps the tab on datanodes.** Folded in from #196: a top-level
+  navigation anywhere but datanodes or a Cloudflare challenge is blocked, so an ad cannot
+  take the tab and the step-2 token with it. The page's own handoff to the file host is
+  blocked as well, after its URL is captured, so Chrome never downloads a copy of the file
+  next to the engine's. That is also why #196's `MOON_DN_BLOCK_SPAM_NAV=0` opt-out is not
+  kept: switching the block off would hand the file to Chrome.
+
 ## [4.2] — 2026-09-09
 
 A maintenance release. The change you will see most is in the CLI: its progress
