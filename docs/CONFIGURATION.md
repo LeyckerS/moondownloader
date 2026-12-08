@@ -56,7 +56,7 @@ The start banner reports what is in use per host:
 
 ## Environment variables
 
-All optional. The GUI overrides them at run time; the CLI reads them directly.
+All optional. The GUI overrides the settings it exposes at run time; the CLI reads them directly.
 
 | Variable | Default | What it does |
 |:--|:--|:--|
