@@ -954,6 +954,7 @@ async def _extract_datanodes_on_context(context, url: str,
     # named no file, which the step-2 loop gives up on.
     dl2_ok_at: list[float] = []
     dl2_problems: list[str] = []
+    dl2_reads: list = []     # the readers' tasks, kept so none is collected mid-read
 
     async def _read_download2(resp):
         try:
@@ -979,7 +980,7 @@ async def _extract_datanodes_on_context(context, url: str,
         if req.method == "POST" and req.headers.get("x-dn-dl"):
             if resp.status == 200:
                 dl2_ok_at.append(time.monotonic())
-            asyncio.ensure_future(_read_download2(resp))
+            dl2_reads.append(asyncio.ensure_future(_read_download2(resp)))
 
     async def on_route(route):
         req   = route.request
@@ -997,7 +998,7 @@ async def _extract_datanodes_on_context(context, url: str,
                     # The navigation download2's answer set off is the file,
                     # whatever its URL looks like to dn_is_file_url.
                     _capture(u, "navigation after download2")
-                elif u not in holder:
+                elif not captured.is_set():
                     _d(f"blocked a same-tab navigation off the site: {u[:110]}")
                 await route.abort("blockedbyclient")
                 return
