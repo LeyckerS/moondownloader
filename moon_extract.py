@@ -35,10 +35,10 @@ datanodes.to
        and step 2 is a two-lane panel, "Free download" beside a Premium lane
        whose link reads "Download now". After a 5s countdown the page POSTs
        op=download2 with fetch() (`X-Dn-Dl: 1`), gets `{"url": ...}` back and
-       sets document.location to it. The file URL is taken from that answer or
-       that navigation, and the navigation itself is blocked -- see
-       dn_pick_trigger(), dn_read_download2() and
-       dn_should_block_external_navigation().
+       sets document.location to it. The file URL is taken from that answer
+       (or from the navigation, when dn_is_file_url() recognises it), and the
+       navigation itself is blocked -- see dn_pick_trigger(),
+       dn_read_download2() and dn_should_block_external_navigation().
 
     Turnstile is the load-bearing change: it does not issue a token to a headless
     Chromium. Measured on chromium 131 (headless shell, --headless=new, and a
@@ -391,9 +391,6 @@ DN_FILE_EXT = re.compile(
 
 DN_STEP1_GATE_TIMEOUT = 22.0
 DN_STEP2_TIMEOUT      = 420.0
-# The page navigates to the file the moment download2's answer is read; a
-# top-level navigation off the site inside this window is that handoff.
-DN_HANDOFF_WINDOW     = 5.0
 # Step 2 is a chain of buttons, not one button: each click can reveal the next.
 # The cap stops a page that cycles labels from being clicked until the deadline.
 DN_STEP2_MAX_CLICKS   = 4
@@ -651,9 +648,10 @@ def dn_should_block_external_navigation(candidate: str, landing_host: str, *,
     step-2 page and the token it holds. The handoff to the file host is the
     other: the page sets `document.location` to the file once download2 has
     answered, and letting that through makes Chrome fetch the whole file next
-    to the copy the engine downloads. The route handler captures the URL before
-    it asks this (dn_is_file_url, the download2 answer, or the navigation that
-    answer sets off), so blocking costs nothing.
+    to the copy the engine downloads. Blocking it costs nothing: download2's
+    answer names the file, and the route handler has already taken the URL if
+    dn_is_file_url recognises it. Being blocked never makes a navigation the
+    file, though: an ad's redirect looks just like the handoff.
 
     Subresources and child frames are left alone -- the ad iframes and
     Turnstile live there, and the step-2 page needs both.
@@ -950,21 +948,18 @@ async def _extract_datanodes_on_context(context, url: str,
 
     # download2 is the step-2 POST the page marks with X-Dn-Dl. Its JSON answer
     # names the file, and the page navigates there as soon as it has read it.
-    # dl2_ok_at holds when a 200 answer arrived; dl2_problems the answers that
-    # named no file, which the step-2 loop gives up on.
-    dl2_ok_at: list[float] = []
+    # dl2_problems holds the answers that named no file, or could not be read,
+    # which the step-2 loop gives up on.
     dl2_problems: list[str] = []
     dl2_reads: list = []     # the readers' tasks, kept so none is collected mid-read
 
     async def _read_download2(resp):
         try:
             payload = await resp.json()
-        except (PlaywrightError, ValueError):
-            # Usually gone by now: the page reads the body and navigates to the
-            # file at once, which drops it from Chrome's buffer. on_route
-            # catches that navigation instead.
-            return
-        found, problem = dn_read_download2(payload)
+        except (PlaywrightError, ValueError) as e:
+            found, problem = None, f"unreadable answer: {type(e).__name__}"
+        else:
+            found, problem = dn_read_download2(payload)
         if captured.is_set():
             return
         if found:
@@ -974,12 +969,8 @@ async def _extract_datanodes_on_context(context, url: str,
             _d(f"download2 answered without a file URL: {problem}")
 
     def _on_response(resp):
-        # Synchronous on purpose: the timestamp has to exist before on_route
-        # sees the navigation this answer sets off.
         req = resp.request
         if req.method == "POST" and req.headers.get("x-dn-dl"):
-            if resp.status == 200:
-                dl2_ok_at.append(time.monotonic())
             dl2_reads.append(asyncio.ensure_future(_read_download2(resp)))
 
     async def on_route(route):
@@ -993,14 +984,12 @@ async def _extract_datanodes_on_context(context, url: str,
                     u, landing_host,
                     is_navigation=req.is_navigation_request(),
                     is_main_frame=req.frame == page.main_frame):
-                if (not captured.is_set() and dl2_ok_at and not dl2_problems
-                        and time.monotonic() - dl2_ok_at[-1] < DN_HANDOFF_WINDOW):
-                    # The navigation download2's answer set off is the file,
-                    # whatever its URL looks like to dn_is_file_url.
-                    _capture(u, "navigation after download2")
-                elif not captured.is_set():
+                if not captured.is_set():
                     _d(f"blocked a same-tab navigation off the site: {u[:110]}")
-                await route.abort("blockedbyclient")
+                # "aborted" leaves the step-2 page where it is. Any other error
+                # commits Chrome's error page over it, and download2's answer
+                # can no longer be read.
+                await route.abort("aborted")
                 return
             if any(a in u for a in DN_ALWAYS_ALLOW):
                 await route.continue_()

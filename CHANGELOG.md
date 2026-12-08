@@ -22,17 +22,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   step-2 budget. A control that navigates (a link with a real `href`) or is labelled
   Premium or torrent is never pressed now, and only the first line of a label counts,
   since the buttons carry a subtitle. The file URL now comes back as JSON from the page's
-  own `download2` POST, after which the page navigates to it: the extractor takes it from
-  that answer or that navigation, whatever the file host's URL looks like, and an answer
-  without a URL ends the attempt at once. Measured on the live site: extraction in about
+  own `download2` POST, after which the page navigates to it: the extractor takes the URL
+  from that answer, whatever the file host's URL looks like, and an answer without a URL
+  ends the attempt at once. Measured on the live site: extraction in about
   15 s, and a 13,025,749-byte test file downloaded through `moon_cli.py` matching the
   size the page advertises.
 - **datanodes extraction keeps the tab on datanodes.** Folded in from #196: a top-level
   navigation anywhere but datanodes or a Cloudflare challenge is blocked, so an ad cannot
-  take the tab and the step-2 token with it. The page's own handoff to the file host is
-  blocked as well, after its URL is captured, so Chrome never downloads a copy of the file
-  next to the engine's. That is also why #196's `MOON_DN_BLOCK_SPAM_NAV=0` opt-out is not
-  kept: switching the block off would hand the file to Chrome.
+  take the tab and the step-2 token with it. The navigation is aborted rather than failed
+  (#196 used `blockedbyclient`): any other error makes Chrome commit its error page over
+  step 2, which loses the page just as the ad would have. The page's own handoff to the
+  file host is blocked as well (its URL is in the `download2` answer), so Chrome never
+  downloads a copy of the file next to the engine's. That is also why #196's
+  `MOON_DN_BLOCK_SPAM_NAV=0` opt-out is not kept: switching the block off would hand the
+  file to Chrome.
 
 ## [4.2] — 2026-09-09
 
