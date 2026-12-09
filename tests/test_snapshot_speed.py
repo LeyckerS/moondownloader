@@ -45,10 +45,14 @@ def test_snapshot_speed_is_the_window_average_in_decimal_mb():
     assert got == pytest.approx(1.0)
 
 
-def test_snapshot_speed_uses_elapsed_time_until_the_window_fills():
+def test_snapshot_speed_uses_elapsed_time_until_the_window_fills(monkeypatch):
     # 1.5 s into the run the span is the run's own age, not the 3.0 s window:
-    # 3 MB / 1.5 s = 2.0 MB/s.
+    # 3 MB / 1.5 s = 2.0 MB/s. The engine's clock is pinned to the sample `now`
+    # because on Windows `time.monotonic()` advances in 15.6 ms ticks: one
+    # landing between that reading and the one inside `snapshot()` stretched
+    # the span to 1.5156 s and read 1.979 MB/s instead of 2.0.
     now = time.monotonic()
+    monkeypatch.setattr(moon_engine.time, "monotonic", lambda: now)
     got = _engine(now, t0=1.5).snapshot()["metrics"]["speed_mbs"]
     assert got == pytest.approx(2.0)
 
