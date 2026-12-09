@@ -13,22 +13,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.3] — 2026-12-09
+
+A repair release. datanodes.to redesigned its download page, and on 4.2 every
+datanodes link fails after the 7-minute step-2 budget; 4.3 extracts from the new
+page and keeps the tab on the site. The rest is accounting and CI — a COMPLETED
+card that looked finished when most files had failed, a stall-killed link counted
+twice as extracted, environment variables that could stop the program at import, a
+live speed in MiB/s beside an average in MB/s, and a CI job that renders the GUI —
+plus three Dependabot pins. Every entry except the datanodes fix and the pins came
+from an outside contributor.
+
 ### Added
 - **CI renders the GUI on every change under `web/`.** `node --check web/app.js`
   proves the file parses and nothing more: a page can parse and still throw while
   the mock engine fills, grow wider than the viewport or never draw its rows. A
   `render-gui` job now runs `render_gui.py` in headless Chromium and uploads the
   screenshots whether it passes or fails, since a failing run is the one worth
-  looking at. It also watches
-  `render_gui.py`, `requirements.txt` and `constraints.txt`, because a Playwright
-  bump changes what the render produces. `render_gui.py` now names the viewport that
-  broke, keeps a `*_broken.png` and carries on to the next size instead of stopping
-  on a raw `TimeoutError`, and `tests/test_web_gui_workflow.py` guards the wiring.
+  looking at. It also watches `render_gui.py`, `requirements.txt` and
+  `constraints.txt`, because a Playwright bump changes what the render produces.
+  `render_gui.py` now names the viewport that broke, keeps a `*_broken.png` and
+  carries on to the next size instead of stopping on a raw `TimeoutError`, and
+  `tests/test_web_gui_workflow.py` guards the wiring.
   Thanks to [@harsh-thakkar7](https://github.com/harsh-thakkar7) (#179, #195).
 
 ### Changed
-- **`constraints.txt` pins moved** to `curl_cffi==0.16.3` and `greenlet==3.5.6`
-  (Dependabot, #187, #188). The ranges in `requirements.txt` are unchanged.
+- **`constraints.txt` pins moved** to `curl_cffi==0.16.3`, `greenlet==3.5.6` and
+  `playwright==1.63.0` (Dependabot, #187, #188, #209). The ranges in
+  `requirements.txt` are unchanged. Playwright 1.63 uses its own Chromium build, so
+  if datanodes may need the fallback browser (no Chrome or Edge installed), run
+  `playwright install chromium` again after reinstalling with the constraints file.
 
 ### Fixed
 - **datanodes.to links download again after the site's redesign.** Step 2 is now a
