@@ -55,6 +55,20 @@ and the CLI (`moon_cli.py`).
   worse: multiple identities from one IP read as a bot farm and Turnstile hard-failed.
 - **Exactly one `POST /download` per link.** A second one re-runs SecSave server-side
   and invalidates the token step 2 is holding.
+- **Step 2 is a two-lane panel.** "Free download" sits beside a Premium lane whose link
+  reads "Download now". Only controls that run script on the page are pressed: a link with
+  a real `href` (Premium, torrent, the site menu) never is, whatever its label says.
+- **The file URL comes from `download2`.** After the 5 s countdown the page POSTs
+  `op=download2` with `fetch()` and gets `{"url": ...}` back, then navigates the tab to
+  that URL. The extractor takes the URL from the answer (or from that navigation when it
+  is plainly a file URL), and an answer without a URL, or one that cannot be read, ends
+  the attempt at once instead of after the step-2 budget.
+- **The tab never leaves datanodes.** A top-level navigation anywhere but datanodes or a
+  Cloudflare challenge is blocked: an ad hijacking the tab, and the handoff to the file
+  host too, so Chrome never downloads a copy of the file next to the engine's. Blocking
+  means `route.abort("aborted")`: any other error code makes Chrome commit its error page
+  over step 2, and the `download2` answer goes with it. A blocked navigation is never
+  taken for the file.
 - **Premium API key:** set it in the GUI (or `MOON_DN_API_KEY`) and extraction becomes
   a single JSON GET — no browser, no captcha. Free keys get 403 and fall back to Chrome.
 - **Lane pinning:** the CDN pins a session to a lane. A slow lane stays slow;

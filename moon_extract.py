@@ -31,6 +31,15 @@ datanodes.to
        could never load, and BLOCKED_RES contains "stylesheet", which collapses
        every getBoundingClientRect() to 0x0 and makes the button finder blind.
 
+    6. December 2026: step 1 is back (a "Continue" button over the same form)
+       and step 2 is a two-lane panel, "Free download" beside a Premium lane
+       whose link reads "Download now". After a 5s countdown the page POSTs
+       op=download2 with fetch() (`X-Dn-Dl: 1`), gets `{"url": ...}` back and
+       sets document.location to it. The file URL is taken from that answer
+       (or from the navigation, when dn_is_file_url() recognises it), and the
+       navigation itself is blocked -- see dn_pick_trigger(),
+       dn_read_download2() and dn_should_block_external_navigation().
+
     Turnstile is the load-bearing change: it does not issue a token to a headless
     Chromium. Measured on chromium 131 (headless shell, --headless=new, and a
     persistent profile) the challenge platform answers 401 on
@@ -485,22 +494,32 @@ DN_SUBMIT_JS = """() => {
     return true;
 }"""
 
-DN_STEP2_JS = """() => {
+# Every visible, enabled control on the page, read the same way by the probe
+# and by the click. Only the first line of a label counts: the step-2 buttons
+# carry a subtitle under the action ("Free download" / "5 second wait, ...").
+_DN_CONTROLS_JS = """
+    const dnControls = () => {
+        const out = [];
+        for (const el of document.querySelectorAll('button, a, input[type=submit]')) {
+            if (el.disabled) continue;
+            const r = el.getBoundingClientRect();
+            if (r.width * r.height <= 0) continue;
+            const label = (el.innerText || el.value || '').trim().split('\\n')[0].trim().toLowerCase();
+            if (!label) continue;
+            const href = (el.closest('a[href]')?.getAttribute('href') || '').trim().toLowerCase();
+            out.push({el: el, label: label,
+                      navigates: !!href && !href.startsWith('#') && !href.startsWith('javascript:')});
+        }
+        return out;
+    };
+"""
+
+DN_STEP2_JS = "() => {" + _DN_CONTROLS_JS + """
     const t = (document.body?.innerText || '').toLowerCase();
     const tok = document.querySelector('[name="cf-turnstile-response"]');
     const captcha = document.querySelectorAll('.cf-turnstile').length > 0
                  || document.querySelectorAll('iframe[src*="challenges.cloudflare"]').length > 0;
-    let trigger = null;
-    for (const el of document.querySelectorAll('button, a, input[type=submit]')) {
-        const label = (el.innerText || el.value || '').trim().toLowerCase();
-        if (!label || label.length > 60 || el.disabled) continue;
-        if (/start download|download now|get link|proceed to download|download file|free download/.test(label)) {
-            const r = el.getBoundingClientRect();
-            if (r.width * r.height > 0) { trigger = label; break; }
-        }
-    }
     return {
-        step2:    t.includes('step 2 of 2') || t.includes('unlock your download'),
         captcha:  captcha,
         solved:   !!(tok && tok.value),
         // Turnstile's OWN error state -- distinct from "not solved yet". Waiting
@@ -508,15 +527,14 @@ DN_STEP2_JS = """() => {
         // will never recover on its own; the caller bails immediately instead.
         hardFail: t.includes('verification failed') || t.includes('challenge failed'),
         adblock:  t.includes('adblock') || t.includes('ad blocker'),
-        starting: t.includes('starting download') || t.includes('preparing your download'),
-        trigger:  trigger,
+        // dn_pick_trigger() decides; the page only reports what is on it.
+        controls: dnControls().map(c => ({label: c.label, navigates: c.navigates})),
     };
 }"""
 
-DN_CLICK_JS = """(label) => {
-    for (const el of document.querySelectorAll('button, a, input[type=submit]')) {
-        const l = (el.innerText || el.value || '').trim().toLowerCase();
-        if (l === label) { el.click(); return true; }
+DN_CLICK_JS = "(label) => {" + _DN_CONTROLS_JS + """
+    for (const c of dnControls()) {
+        if (c.label === label && !c.navigates) { c.el.click(); return true; }
     }
     return false;
 }"""
@@ -618,6 +636,96 @@ def dn_is_file_url(candidate: str, landing_host: str, want_name: str | None,
     if want_name and want_name.lower() in low:
         return True
     return False
+
+
+def dn_should_block_external_navigation(candidate: str, landing_host: str, *,
+                                        is_navigation: bool, is_main_frame: bool) -> bool:
+    """True when a top-level navigation would take the tab off datanodes.
+
+    During extraction the tab has two places to be: datanodes' own pages and a
+    Cloudflare challenge. A top-level navigation anywhere else is one of two
+    things, and neither may load. An ad taking over the tab throws away the
+    step-2 page and the token it holds. The handoff to the file host is the
+    other: the page sets `document.location` to the file once download2 has
+    answered, and letting that through makes Chrome fetch the whole file next
+    to the copy the engine downloads. Blocking it costs nothing: download2's
+    answer names the file, and the route handler has already taken the URL if
+    dn_is_file_url recognises it. Being blocked never makes a navigation the
+    file, though: an ad's redirect looks just like the handoff.
+
+    Subresources and child frames are left alone -- the ad iframes and
+    Turnstile live there, and the step-2 page needs both.
+    """
+    if not is_navigation or not is_main_frame:
+        return False
+    host = (urlparse(candidate).hostname or "").lower()
+    if not host:
+        return False        # about:blank, data:, blob: -- nothing to leave for
+    base = landing_host[4:] if landing_host.startswith("www.") else landing_host
+    if host in (landing_host, base, f"www.{base}"):
+        return False
+    return not (host == "challenges.cloudflare.com"
+                or host.endswith(".challenges.cloudflare.com"))
+
+
+def dn_read_download2(payload) -> tuple[str | None, str | None]:
+    """Read the JSON answer to the step-2 POST: (file_url, problem).
+
+    Step 2 no longer hands the file over by navigating on its own. The
+    countdown component POSTs op=download2 with fetch(), marked `X-Dn-Dl: 1`,
+    and the file URL comes back as JSON. The page handles three answers, in
+    this order, and so does this:
+
+    - `{"reload": true}`: the robot check did not go through. The page reloads
+      itself once, then gives up with an error.
+    - `{"url": "..."}`: percent-encoded; the page runs decodeURIComponent on it
+      and navigates there.
+    - `{"error": "..."}`: shown to the user as is.
+
+    Anything else -- no JSON at all included -- is a problem, never a URL.
+    """
+    if not isinstance(payload, dict):
+        return None, "no JSON in the answer"
+    if payload.get("reload"):
+        return None, "reload"
+    raw = payload.get("url")
+    if isinstance(raw, str) and raw.strip():
+        url = unquote(raw.strip())
+        p = urlparse(url)
+        if p.scheme in ("http", "https") and p.hostname:
+            return url, None
+        return None, f"unusable url {raw[:60]!r}"
+    if payload.get("error"):
+        return None, str(payload["error"])[:200]
+    return None, "no url in the answer"
+
+
+# A step-2 control worth pressing, matched on the first line of its label.
+DN_TRIGGER_RE = re.compile(
+    r"start download|download now|get link|proceed to download|download file|free download")
+# The free chain never runs through these, however the control is worded.
+DN_TRIGGER_SKIP_RE = re.compile(r"premium|torrent")
+
+
+def dn_pick_trigger(controls) -> str | None:
+    """Pick the step-2 control to press, from what DN_STEP2_JS reported.
+
+    datanodes put a Premium pitch into the countdown panel, and its link reads
+    "Download now". The extractor pressed it right after "Free download", and
+    the tab left for /premium with the free flow in it. A control that
+    navigates -- an <a> with a real href -- is never part of the free chain,
+    whatever it says: the chain is buttons that run script on the page. Returns
+    the label of the first control that qualifies, or None.
+    """
+    for c in controls or ():
+        label = (c.get("label") or "").strip().lower()
+        if not label or len(label) > 60 or c.get("navigates"):
+            continue
+        if DN_TRIGGER_SKIP_RE.search(label):
+            continue
+        if DN_TRIGGER_RE.search(label):
+            return label
+    return None
 
 
 def dn_file_code(url: str) -> str | None:
@@ -805,9 +913,11 @@ async def _extract_datanodes_on_context(context, url: str,
     """Drive the two-step browser flow on an already-open context.
 
     302 -> /download, ~6s scan reveal, one POST carrying method_free, then
-    Turnstile + a ~15s countdown. Returns (None, None) for dead files, an
-    unopened gate, or an unsolved Turnstile. Called by extract_datanodes(),
-    which owns lane acquisition — this half owns only the page-level flow.
+    Turnstile, "Free download", a 5s countdown and the download2 POST whose
+    JSON answer names the file. Returns (None, None) for dead files, an
+    unopened gate, an unsolved Turnstile, or a download2 answer without a URL.
+    Called by extract_datanodes(), which owns lane acquisition — this half
+    owns only the page-level flow.
     """
     from playwright.async_api import Error as PlaywrightError, TimeoutError as PlaywrightTimeoutError
 
@@ -823,15 +933,45 @@ async def _extract_datanodes_on_context(context, url: str,
                            f"https://{landing_host}/download",
                            f"https://{landing_host}/download/"})
 
+    def _capture(candidate: str, how: str) -> None:
+        holder.append(candidate)
+        captured.set()
+        _d(f"captured ({how})", candidate[:110])
+
     def _take(candidate: str) -> bool:
         if captured.is_set() or not candidate:
             return False
         if dn_is_file_url(candidate, landing_host, want_name, self_urls):
-            holder.append(candidate)
-            captured.set()
-            _d("captured", candidate[:110])
+            _capture(candidate, "file URL")
             return True
         return False
+
+    # download2 is the step-2 POST the page marks with X-Dn-Dl. Its JSON answer
+    # names the file, and the page navigates there as soon as it has read it.
+    # dl2_problems holds the answers that named no file, or could not be read,
+    # which the step-2 loop gives up on.
+    dl2_problems: list[str] = []
+    dl2_reads: list = []     # the readers' tasks, kept so none is collected mid-read
+
+    async def _read_download2(resp):
+        try:
+            payload = await resp.json()
+        except (PlaywrightError, ValueError) as e:
+            found, problem = None, f"unreadable answer: {type(e).__name__}"
+        else:
+            found, problem = dn_read_download2(payload)
+        if captured.is_set():
+            return
+        if found:
+            _capture(found, "download2 answer")
+        else:
+            dl2_problems.append(problem)
+            _d(f"download2 answered without a file URL: {problem}")
+
+    def _on_response(resp):
+        req = resp.request
+        if req.method == "POST" and req.headers.get("x-dn-dl"):
+            dl2_reads.append(asyncio.ensure_future(_read_download2(resp)))
 
     async def on_route(route):
         req   = route.request
@@ -839,6 +979,17 @@ async def _extract_datanodes_on_context(context, url: str,
         try:
             if _take(u):
                 await route.abort()          # URL is all we need; aiohttp transfers
+                return
+            if dn_should_block_external_navigation(
+                    u, landing_host,
+                    is_navigation=req.is_navigation_request(),
+                    is_main_frame=req.frame == page.main_frame):
+                if not captured.is_set():
+                    _d(f"blocked a same-tab navigation off the site: {u[:110]}")
+                # "aborted" leaves the step-2 page where it is. Any other error
+                # commits Chrome's error page over it, and download2's answer
+                # can no longer be read.
+                await route.abort("aborted")
                 return
             if any(a in u for a in DN_ALWAYS_ALLOW):
                 await route.continue_()
@@ -861,6 +1012,7 @@ async def _extract_datanodes_on_context(context, url: str,
 
     page.on("download", lambda d: _take(d.url))
     page.on("framenavigated", lambda f: _take(f.url))
+    page.on("response", _on_response)
     # page-scoped, not context-scoped: the context may be shared with other
     # workers, and context.on("page") both leaks a listener per call and would
     # hand us their tabs to close.
@@ -877,10 +1029,11 @@ async def _extract_datanodes_on_context(context, url: str,
             return None, None
 
         # ── which step did the server actually send? ───────────────────────────
-        # It used to be step 1 every time. Since August 2026 datanodes serves
+        # It used to be step 1 every time. In August 2026 datanodes served
         # step 2 straight away, and posting step 1 on top of it re-runs SecSave
-        # and invalidates the token step 2 is holding. Both shapes are still
-        # handled: the page decides, not a flag in here.
+        # and invalidates the token step 2 is holding; since December 2026 it is
+        # step 1 again. Both shapes are handled: the page decides, not a flag
+        # in here.
         shape    = "unknown"
         gate     = {"present": False, "ready": False}
         t_gate   = time.monotonic()
@@ -960,6 +1113,12 @@ async def _extract_datanodes_on_context(context, url: str,
                             pass # Ignore error if ad popup page is already closed or destroyed.
                     last_sweep = now
 
+                if dl2_problems:
+                    # The page's own way out of these is a reload and then an
+                    # error message; the caller's retry starts a clean page sooner.
+                    _d(f"download2 named no file ({dl2_problems[0]}) - giving up on this page")
+                    return None, None
+
                 st = await _dn_eval(page, DN_STEP2_JS)
                 if st is None:
                     await asyncio.sleep(0.4)
@@ -984,17 +1143,18 @@ async def _extract_datanodes_on_context(context, url: str,
                     solved_captcha = True
                     continue
 
-                if st["trigger"] and st["trigger"] not in clicked_labels:
+                trigger = dn_pick_trigger(st.get("controls"))
+                if trigger and trigger not in clicked_labels:
                     if len(clicked_labels) >= DN_STEP2_MAX_CLICKS:
                         # A page cycling labels would otherwise be clicked until the
                         # deadline. Stop and let the caller retry from a clean page.
                         _d(f"step-2 trigger chain exceeded {DN_STEP2_MAX_CLICKS} "
-                           f"distinct labels, last: {st['trigger']!r} — giving up")
+                           f"distinct labels, last: {trigger!r} — giving up")
                         break
                     await _dn_eval(page, DN_OVERLAY_JS)
-                    if await _dn_eval(page, DN_CLICK_JS, st["trigger"], default=False):
-                        _d("clicked step-2 trigger:", st["trigger"])
-                        clicked_labels.add(st["trigger"])
+                    if await _dn_eval(page, DN_CLICK_JS, trigger, default=False):
+                        _d("clicked step-2 trigger:", trigger)
+                        clicked_labels.add(trigger)
                 await asyncio.sleep(0.4)
 
             if not hard_failed:

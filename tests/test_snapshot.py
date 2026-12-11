@@ -14,8 +14,6 @@ download to produce it tests the download instead (see #57).
 """
 from __future__ import annotations
 
-import time
-
 import moon_engine
 
 # One fuckingfast link, stubbed by the browser_calls fixture.
@@ -155,38 +153,93 @@ def test_eta_stays_zero_once_downloads_are_in_flight():
 # ── 5. counters reset between runs ───────────────────────────────────────────
 
 
-def test_start_clears_the_previous_runs_totals(browser_calls, tmp_path):
+def test_start_clears_the_previous_runs_totals(monkeypatch, tmp_path):
     engine = moon_engine.Engine()
-    try:
-        # Leave the engine looking like a finished seven-link run.
-        with engine._lock:
-            engine._url_total = 7
-            engine._url_done = 7
-            engine._dl_total = 7
-            engine._dl_done = 7
-            engine._ok = 7
+    # Leave the engine looking like a finished seven-link run.
+    with engine._lock:
+        engine._url_total = 7
+        engine._url_done = 7
+        engine._dl_total = 7
+        engine._dl_done = 7
+        engine._ok = 7
 
-        result = engine.start(
-            {
-                "links": [LINK],
-                "mode": "download",
-                "out_folder": str(tmp_path),
-                "workers": 2,
-                "dl_streams": 2,
-                "retries": 1,
-            }
-        )
-        assert not result.get("error"), f"start refused: {result['error']}"
+    # The reset happens synchronously in start() before the worker thread
+    # starts, so stub the run: driving a real download would add the workers'
+    # queue poll to the test and leave logs in the checkout without testing
+    # anything more.
+    monkeypatch.setattr(engine, "_guarded_run", lambda *a, **k: None)
 
-        deadline = time.monotonic() + 10
-        while engine._get("_running") and time.monotonic() < deadline:
-            time.sleep(0.02)
+    result = engine.start(
+        {
+            "links": [LINK],
+            "mode": "download",
+            "out_folder": str(tmp_path),
+            "workers": 2,
+            "dl_streams": 2,
+            "retries": 1,
+        }
+    )
+    assert not result.get("error"), f"start refused: {result['error']}"
 
-        metrics = engine.snapshot(0)["metrics"]
-        # The seven-link totals are gone, not carried forward...
-        assert metrics["dl_total"] == 1
-        assert metrics["dl_done"] == 1
-        # ...and the previous run's 7 ok files did not leak into this one.
-        assert metrics["ok"] == 1
-    finally:
-        engine.stop()
+    metrics = engine.snapshot(0)["metrics"]
+    # The seven-link totals are gone, not carried forward...
+    assert metrics["dl_total"] == 1
+    assert metrics["dl_done"] == 0
+    # ...and the previous run's 7 ok files did not leak into this one.
+    assert metrics["ok"] == 0
+
+
+# ── 6. counters are reported as-is ───────────────────────────────────────────
+
+
+def make_engine():
+    return moon_engine.Engine()
+
+
+def set_snapshot_metrics(engine, *, dl_total, dl_done, ok, fail, kills=0):
+    """Set metric counters atomically, matching Engine.snapshot()'s lock use."""
+    with engine._lock:
+        engine._dl_total = dl_total
+        engine._dl_done = dl_done
+        engine._ok = ok
+        engine._fail = fail
+        engine._kills = kills
+
+
+def test_snapshot_reports_all_success_counts():
+    engine = make_engine()
+    set_snapshot_metrics(engine, dl_total=58, dl_done=58, ok=58, fail=0)
+
+    metrics = engine.snapshot()["metrics"]
+
+    assert metrics["dl_total"] == 58
+    assert metrics["dl_done"] == 58
+    assert metrics["ok"] == 58
+    assert metrics["fail"] == 0
+    assert metrics["kills"] == 0
+
+
+def test_snapshot_reports_mixed_success_and_failure_counts():
+    engine = make_engine()
+    set_snapshot_metrics(engine, dl_total=58, dl_done=58, ok=12, fail=46)
+
+    metrics = engine.snapshot()["metrics"]
+
+    assert metrics["dl_total"] == 58
+    assert metrics["dl_done"] == 58
+    assert metrics["ok"] == 12
+    assert metrics["fail"] == 46
+    assert metrics["kills"] == 0
+
+
+def test_snapshot_reports_all_failed_counts():
+    engine = make_engine()
+    set_snapshot_metrics(engine, dl_total=58, dl_done=58, ok=0, fail=58)
+
+    metrics = engine.snapshot()["metrics"]
+
+    assert metrics["dl_total"] == 58
+    assert metrics["dl_done"] == 58
+    assert metrics["ok"] == 0
+    assert metrics["fail"] == 58
+    assert metrics["kills"] == 0
