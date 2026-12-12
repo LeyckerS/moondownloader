@@ -19,13 +19,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Eleven tests in `tests/test_snapshot.py`, beside #180's three outcome-count
   tests, pin the stage machine (idle, extracting, downloading, done, and a clock
   that stops when the run does), the log cursor that hands each line out exactly
-  once, a speed and ETA that stay at zero instead of dividing by zero before the
+  once, a speed of zero and no ETA, rather than a division by zero, before the
   first byte, and `start()` clearing the previous run's totals. Nothing sleeps and
   no run is driven: the counters are set directly and the run is stubbed, so the
   file takes well under a second.
   Thanks to [@harsh-thakkar7](https://github.com/harsh-thakkar7) (#57, #203).
 
 ### Fixed
+- **The ETA read "2h 00m" for anything past two hours, and nothing until a first
+  file had finished.** `snapshot()` multiplied the files left by the bytes
+  downloaded per finished file, divided by the 3-second live speed, and clamped
+  the result to 7200 s, which the GUI showed as if it were an estimate. It now
+  adds up what each file in flight still has to fetch, plus the average known
+  size for every file no worker has picked up yet, and divides by its own rate,
+  averaged over 10 seconds so it does not jump with the live speed. Files that
+  have ended no longer count. With no estimate, nothing moving or two hours and
+  more, `eta_s` is `None` and the GUI shows "—".
+  Thanks to [@8nt0n](https://github.com/8nt0n) (#85, #166, landed as #214).
 - **A square appeared behind the progress rings during a run.** The ring's glow is
   a `drop-shadow` on its `<svg>`, and an inline SVG clips to its own box, so the
   glow stopped dead at the box's edges and read as a square patch behind the
