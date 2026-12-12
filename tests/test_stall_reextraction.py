@@ -36,6 +36,9 @@ def test_engine_stall_reextract_failure_completes(monkeypatch, tmp_path):
 
     monkeypatch.setattr(moon_engine, "extract_fuckingfast", fake_extract)
     monkeypatch.setattr(moon_engine, "download_file", fake_download)
+    # The run writes its moontech_* reports and failed_links.txt next to
+    # moon_engine.py; keep them in tmp_path instead of the checkout.
+    monkeypatch.setattr(moon_engine, "__file__", str(tmp_path / "moon_engine.py"))
 
     engine = moon_engine.Engine()
 
@@ -46,7 +49,9 @@ def test_engine_stall_reextract_failure_completes(monkeypatch, tmp_path):
             "out_folder": str(tmp_path),
             "workers": 1,
             "dl_streams": 1,
-            "retries": 0,
+            # A retry budget, so the assertions below also show that the
+            # re-extraction is not retried.
+            "retries": 3,
         }
     )
 
@@ -116,15 +121,23 @@ def test_cli_stall_reextract_failure_completes(monkeypatch, tmp_path):
 
     monkeypatch.setattr(moon_cli, "extract_fuckingfast", fake_extract)
     monkeypatch.setattr(moon_cli, "download_file", fake_download)
+    monkeypatch.setattr(moon_cli, "__file__", str(tmp_path / "moon_cli.py"))
 
+    # Without the fix the run never returns, so bound it: a regression fails
+    # here instead of holding the job until CI's timeout. retries=3 shows the
+    # re-extraction stays out of the retry budget: before the fix the CLI
+    # extracted four times, then waited forever.
     result = asyncio.run(
-        moon_cli.run(
-            [url],
-            str(tmp_path / "downloads"),
-            1,
-            1,
-            0,
-            "proxies.txt",
+        asyncio.wait_for(
+            moon_cli.run(
+                [url],
+                str(tmp_path / "downloads"),
+                1,
+                1,
+                3,
+                "proxies.txt",
+            ),
+            timeout=20,
         )
     )
 
