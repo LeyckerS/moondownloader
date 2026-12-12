@@ -754,7 +754,10 @@ svg { fill: none; stroke: currentColor; stroke-width: 1.35; stroke-linecap: roun
   box-shadow: 0 0 10px -1px var(--c);
 }
 
-.ring { width: 1.6rem; height: 1.6rem; flex: none; }
+/* An inline <svg> clips to its own box (overflow: hidden in the UA stylesheet),
+   which cut the ring-fg glow off at the box's edges into a square patch behind
+   the ring (#64). Letting it overflow keeps the glow and loses the square. */
+.ring { width: 1.6rem; height: 1.6rem; flex: none; overflow: visible; }
 .ring circle { fill: none; stroke-width: 2.4; vector-effect: non-scaling-stroke; }
 .ring .ring-bg { stroke: color-mix(in srgb, var(--c) 22%, transparent); }
 .ring .ring-fg {
