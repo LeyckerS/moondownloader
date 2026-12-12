@@ -465,7 +465,7 @@ function renderMetrics(m, relabelOnly = false) {
   completedCard.classList.toggle("has-failures", hasFailures);
   $("#barDone").classList.toggle("has-failures", hasFailures);
 
-  const gb = (m.bytes_total || 0) / 2 ** 30;
+  const gb = (m.bytes_total || 0) / 1e9;
   roll($("#vBytes"), gb, (v) => (v >= 0.01 ? v.toFixed(2) : "0"));
   $("#subCounts").textContent = T("counts", m.ok || 0, m.fail || 0, m.kills || 0);
 
@@ -947,9 +947,9 @@ function showSummary() {
   const m = ui.lastMetrics || {};
   $("#sumOk").textContent = m.ok || 0;
   $("#sumFail").textContent = m.fail || 0;
-  // Same conversion and the same label as the Downloaded card, deliberately:
-  // one expression to find if the unit ever needs correcting.
-  const gb = (m.bytes_total || 0) / 2 ** 30;
+  // Same conversion and the same label as the phase line and the Downloaded
+  // card, deliberately: one expression to find if the unit ever needs correcting.
+  const gb = (m.bytes_total || 0) / 1e9;
   $("#sumBytes").textContent = gb >= 0.01 ? `${gb.toFixed(2)} GB` : "0";
   $("#sumElapsed").textContent = m.elapsed_s > 0 ? fmtClock(m.elapsed_s) : "—";
   $("#btnCopyFailed").hidden = failedLinks().length === 0;
