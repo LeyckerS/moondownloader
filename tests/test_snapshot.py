@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import moon_engine
 
-# One fuckingfast link, stubbed by the browser_calls fixture.
+# One fuckingfast link for start() to accept; the run itself is stubbed.
 LINK = "https://fuckingfast.co/x1/pack.part01.rar"
 
 
