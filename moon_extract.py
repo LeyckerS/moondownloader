@@ -736,6 +736,57 @@ def dn_file_code(url: str) -> str | None:
     return None
 
 
+def dn_link_names_file(url: str) -> bool:
+    """True when a share link carries the file's name, as `/{code}/{filename}` or a #fragment.
+
+    Both front-ends name a file from its link before extraction. A bare
+    `datanodes.to/{code}` gives them only the code, with no extension, so such a
+    file takes the name extraction finds (see adopt_extracted_name()).
+    """
+    p = urlparse(url)
+    if p.fragment:
+        return True
+    last = p.path.split("/")[-1]
+    return bool(last) and last != dn_file_code(url)
+
+
+# What the page calls the file. The step-1 form posts it as `fname`, beside
+# `op=download1`. Step 2 has no such form, but its heading carries the name in
+# its title. The page also holds a bare fname input outside every form that
+# reads "Download", so only fields inside a form are collected.
+DN_NAME_JS = """() => ({
+    forms: [...document.forms].map(f => [
+        (f.querySelector('input[name="op"]') || {}).value || '',
+        (f.querySelector('input[name="fname"]') || {}).value || '']),
+    heading: (document.querySelector('.dl-fname[title]') || {title: ''}).title || '',
+})"""
+
+
+def dn_pick_name(facts) -> str | None:
+    """The file's name from what DN_NAME_JS reported, or None.
+
+    The download form's fname first, then the step-2 heading. The file URL no
+    longer helps: it is a token URL now, with no name in it.
+    """
+    if not isinstance(facts, dict):
+        return None
+    for entry in facts.get("forms") or ():
+        if not isinstance(entry, (list, tuple)) or len(entry) != 2:
+            continue
+        op, fname = (str(v or "").strip() for v in entry)
+        if op.lower().startswith("download") and fname:
+            return fname
+    return str(facts.get("heading") or "").strip() or None
+
+
+def dn_name_from_url(file_url: str | None) -> str | None:
+    """The file's name when its URL ends in one, as the API's `/d/{token}/{filename}` does."""
+    if not file_url:
+        return None
+    last = unquote(urlparse(file_url).path.rsplit("/", 1)[-1]).strip()
+    return last if DN_FILE_EXT.search(last) else None
+
+
 async def extract_datanodes_api(url: str, api_key: str | None = None) -> str | None:
     """Resolve a datanodes link through the official API — no browser, no captcha.
 
@@ -908,8 +959,8 @@ async def dn_solve_turnstile(page, headless: bool) -> bool:
     return False
 
 
-async def _extract_datanodes_on_context(context, url: str,
-                                        headless: bool) -> tuple[str | None, str | None]:
+async def _extract_datanodes_on_context(context, url: str, headless: bool,
+                                        named: dict | None = None) -> tuple[str | None, str | None]:
     """Drive the two-step browser flow on an already-open context.
 
     302 -> /download, ~6s scan reveal, one POST carrying method_free, then
@@ -917,7 +968,8 @@ async def _extract_datanodes_on_context(context, url: str,
     JSON answer names the file. Returns (None, None) for dead files, an
     unopened gate, an unsolved Turnstile, or a download2 answer without a URL.
     Called by extract_datanodes(), which owns lane acquisition — this half
-    owns only the page-level flow.
+    owns only the page-level flow. What the page calls the file goes into
+    named["name"] when a dict is passed (see dn_pick_name).
     """
     from playwright.async_api import Error as PlaywrightError, TimeoutError as PlaywrightTimeoutError
 
@@ -1027,6 +1079,8 @@ async def _extract_datanodes_on_context(context, url: str,
         if await _dn_eval(page, DN_DEAD_JS, default=False):
             _d("dead link")
             return None, None
+        if named is not None:
+            named["name"] = dn_pick_name(await _dn_eval(page, DN_NAME_JS))
 
         # ── which step did the server actually send? ───────────────────────────
         # It used to be step 1 every time. In August 2026 datanodes served
@@ -1182,6 +1236,9 @@ async def _extract_datanodes_on_context(context, url: str,
 
         if holder:
             file_url    = holder[0]
+            if named is not None and not named.get("name"):
+                # A challenge page in front of step 1 has no name on it; step 2 does.
+                named["name"] = dn_pick_name(await _dn_eval(page, DN_NAME_JS))
             cookies_str = "; ".join(f"{c['name']}={c['value']}"
                                     for c in await context.cookies())
     except Exception as e:
@@ -1202,8 +1259,12 @@ async def _extract_datanodes_on_context(context, url: str,
 
 
 async def extract_datanodes(browser, url: str,
-                            headless: bool | None = None) -> tuple[str | None, str | None]:
-    """Resolve a datanodes.to link; return (file_url, cookie_header).
+                            headless: bool | None = None) -> tuple[str | None, str | None, str | None]:
+    """Resolve a datanodes.to link; return (file_url, cookie_header, file_name).
+
+    file_name is what the page calls the file, else the last segment of a file
+    URL that ends in a file name, else None. A share link can be the bare code,
+    so both front-ends name such a file from it.
 
     Takes the API fast path when MOON_DN_API_KEY is set (no browser, no captcha).
     Otherwise re-validates the shared Chrome (respawning it if it died — see
@@ -1216,14 +1277,18 @@ async def extract_datanodes(browser, url: str,
     """
     api_link = await extract_datanodes_api(url)
     if api_link:
-        return api_link, None
+        return api_link, None, dn_name_from_url(api_link)
 
     if headless is None:
         headless = DN_HEADLESS
     browser = await ensure_live_browser(browser)
 
+    named: dict = {}
     async with acquire_lane(browser) as context:
-        return await _extract_datanodes_on_context(context, url, headless)
+        file_url, cookies = await _extract_datanodes_on_context(context, url, headless, named)
+    if not file_url:
+        return None, None, None
+    return file_url, cookies, named.get("name") or dn_name_from_url(file_url)
 
 
 # ══ real-Chrome / CDP browser ═════════════════════════════════════════════════

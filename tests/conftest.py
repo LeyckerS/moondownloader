@@ -33,7 +33,7 @@ def browser_calls(monkeypatch):
         await asyncio.sleep(0.01)
         if browser is None:
             raise AssertionError("extract_datanodes got no browser")
-        return url + "?fake", ""
+        return url + "?fake", "", None
 
     async def fake_download(*a, **kw):
         await asyncio.sleep(0.01)

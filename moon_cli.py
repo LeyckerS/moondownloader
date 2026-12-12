@@ -18,6 +18,7 @@ from moon_download import (
     _PROXY_POOL,
     _close_sess,
     _sanitize_filename,
+    adopt_extracted_name,
     download_file,
     RunFatalControl,
 )
@@ -101,7 +102,7 @@ async def run(urls: list[str], output_dir: str, n_workers: int,
 
     cfg = {"browsers": n_workers, "dl_streams": max_dl, "retries": max_retries,
            "total_links": len(urls)}
-    telem = Telemetry(cfg, flavor="cli")
+    telem = Telemetry(cfg, flavor="cli", folder=output_dir)
 
     for url in urls:
         p = urlparse(url)
@@ -238,12 +239,17 @@ async def run(urls: list[str], output_dir: str, n_workers: int,
                     # extract_datanodes() re-validates the shared Chrome
                     # (respawning it if it died) and checks out one window from
                     # the persistent lane pool internally.
-                    proxy_url, cookies = await extract_datanodes(await get_browser(), url)
+                    proxy_url, cookies, dn_name = await extract_datanodes(await get_browser(), url)
                     rec.extract_s = time.monotonic() - t_start
                     if fatal_control.is_set():
                         rec.status = "aborted"
                         q.task_done()
                         break
+                    if proxy_url:
+                        named = adopt_extracted_name(telem, rec, url, dn_name)
+                        if named != filename:
+                            print(f"  [name] {filename} -> {named}")
+                            filename = named
                     if not proxy_url:
                         print("  [fail] No URL extracted")
                     else:

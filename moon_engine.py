@@ -39,6 +39,7 @@ from moon_download import (
     _PROXY_POOL,
     _close_sess,
     _sanitize_filename,
+    adopt_extracted_name,
     download_file,
     count_usable_proxies,
     RunFatalControl,
@@ -373,12 +374,17 @@ class Engine:
                         # extract_datanodes() re-validates the shared Chrome
                         # (respawning it if it died) and checks out one window from
                         # the persistent lane pool internally.
-                        proxy_url, cookies = await extract_datanodes(await get_browser(), url)
+                        proxy_url, cookies, dn_name = await extract_datanodes(await get_browser(), url)
                         rec.extract_s = time.monotonic()-t_start
                         if fatal_control.is_set():
                             rec.status = "aborted"
                             q.task_done()
                             break
+                        if proxy_url:
+                            named = adopt_extracted_name(telem, rec, url, dn_name)
+                            if named != filename:
+                                self.log(f"    name: {filename} → {named}", "dim")
+                                filename = named
                         if not proxy_url:
                             rec.notes.append("extraction failed")
                             self.log("    ✗  No URL extracted", "fail")
@@ -475,7 +481,7 @@ class Engine:
                "stall_win_guard_MB": STALL_MIN_BYTES_IN_WIN//(1<<20),
                "recv_chunk_MB": RECV_CHUNK//(1<<20), "write_buf_MB": WRITE_BUF//(1<<20),
                "socket_buf_KB": READ_BUFSZ//1024, "mode": mode, "total_links": len(urls)}
-        telem = Telemetry(cfg)
+        telem = Telemetry(cfg, folder=dest_folder if mode == "download" else None)
 
         for url in urls:
             p = urlparse(url)
