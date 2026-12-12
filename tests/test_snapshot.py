@@ -132,14 +132,15 @@ def test_lines_logged_after_the_cursor_come_back_on_the_next_read():
 # ── 4. ETA and speed are safe when empty ─────────────────────────────────────
 
 
-def test_speed_and_eta_are_zero_before_any_run():
+def test_speed_is_zero_and_eta_none_before_any_run():
+    # None is the engine's "no meaningful estimate" since #85, not 0.
     metrics = moon_engine.Engine().snapshot(0)["metrics"]
 
     assert metrics["speed_mbs"] == 0
-    assert metrics["eta_s"] == 0
+    assert metrics["eta_s"] is None
 
 
-def test_eta_stays_zero_once_downloads_are_in_flight():
+def test_eta_stays_none_once_downloads_are_in_flight():
     # The first seconds of a run: files are downloading but not one byte
     # sample exists yet. Nothing may divide by zero here.
     engine = moon_engine.Engine()
@@ -147,7 +148,7 @@ def test_eta_stays_zero_once_downloads_are_in_flight():
 
     metrics = engine.snapshot(0)["metrics"]
     assert metrics["speed_mbs"] == 0
-    assert metrics["eta_s"] == 0
+    assert metrics["eta_s"] is None
 
 
 # ── 5. counters reset between runs ───────────────────────────────────────────

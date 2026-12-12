@@ -114,6 +114,12 @@ class Engine:
         # instead of a second copy that can go stale.
         self._tracked : dict[str, FileRecord] = {}
 
+        # Sizes of the files this run has finished, for the ETA's average file size.
+        # snapshot() cannot read them back off _tracked: clear_files() and the row
+        # trimming in _files_payload() drop finished records mid-run.
+        self._done_size_sum   = 0
+        self._done_size_count = 0
+
         # Bounded log ring + a monotonic cursor. The GUI asks for "everything
         # after N"; if it fell behind further than the ring, it gets the oldest
         # line still held instead of a gap it cannot detect.
@@ -155,6 +161,7 @@ class Engine:
             self._browsers = 0; self._dls = 0; self._proxies = proxies
             self._bytes_acc.clear(); self._t0 = time.monotonic(); self._t_end = 0.0
             self._tracked.clear(); self._progress_extracted_records.clear()
+            self._done_size_sum = 0; self._done_size_count = 0
         with self._log_lock:
             self._log_ring.clear(); self._log_total = 0
 
@@ -248,7 +255,7 @@ class Engine:
                     self._inc("_ok")
                     spd = f"  ({rec.avg_mbs:.1f} MB/s)" if rec.avg_mbs > 0 else ""
                     self.log(f"    ✓  Saved: {filename}{spd}", "ok")
-                    rec.status="ok"; mark_done_fn(); self._inc("_dl_done")
+                    self._mark_finished(rec); mark_done_fn(); self._inc("_dl_done")
                 elif msg == "stall_killed" and self._get("_stop_flag"):
                     rec.status = "stopped"
                     self.log(f"    stop: {filename} interrupted; partial file kept", "warn")
@@ -599,6 +606,32 @@ class Engine:
         with self._lock:
             self._tracked[rec.url] = rec
 
+    def _mark_finished(self, rec):
+        """Set a downloaded file ok and count its size into the ETA's average.
+
+        Both happen in one hold of the lock that snapshot() reads statuses under,
+        so a snapshot sees the file either still in flight or counted, never
+        neither. done_bytes is what reached the disk, so the larger of the two
+        holds even when file_bytes is only a resume offset (see _known_size()).
+        """
+        size = max(rec.file_bytes, rec.done_bytes)
+        with self._lock:
+            rec.status = "ok"
+            if size > 0:
+                self._done_size_sum += size
+                self._done_size_count += 1
+
+    @staticmethod
+    def _known_size(rec) -> int:
+        """rec.file_bytes if it is a size, else 0.
+
+        A size the transfer has already passed is not one. download_file() sizes
+        a file as Content-Length plus the resume offset, so a resumed HTTP 206
+        without Content-Length records the offset alone and done_bytes grows past
+        it: file_bytes - done_bytes would then cancel other files' bytes.
+        """
+        return rec.file_bytes if rec.file_bytes >= rec.done_bytes else 0
+
     def apply_cfg(self, cfg: dict) -> dict:
         """Validate and store settings. Returns the effective values.
 
@@ -643,6 +676,7 @@ class Engine:
             self._bytes_acc.clear(); self._t0 = time.monotonic()
             self._t_end = 0.0
             self._tracked.clear()
+            self._done_size_sum = 0; self._done_size_count = 0
             self._active_kill_events.clear()
         with self._log_lock:
             self._log_ring.clear(); self._log_total = 0
@@ -766,6 +800,10 @@ class Engine:
             ok       = self._ok; fail = self._fail
             kills    = self._kills; dls = self._dls
             snap     = list(self._bytes_acc)
+            # Statuses are read inside the lock: _mark_finished() sets "ok" and
+            # counts the file's size in one hold of it.
+            tracked_records = [(r.status, r) for r in self._tracked.values()]
+            done_size_sum = self._done_size_sum; done_size_count = self._done_size_count
 
         if not running:
             self._get_proxy_status()
@@ -790,13 +828,59 @@ class Engine:
         else:
             mbs = 0.0
 
+        # The ETA has its own rate, averaged over 10 s instead of the 3 s live
+        # window, so the estimate does not jump with every swing of the speed.
+        recent_eta = [(t, b) for t, b in snap if t > now - 10.0]
+        if len(recent_eta) > 1:
+            span_eta = max(min(10.0, now - t0), 0.05)
+            mbs_eta = sum(b for _, b in recent_eta) / span_eta / 1e6
+        else:
+            mbs_eta = 0.0
         total_downloaded = sum(b for _, b in snap)
         files_remaining  = dl_tot - dl_done
-        if mbs > 0.1 and files_remaining > 0 and dl_done > 0:
-            avg_file = total_downloaded / dl_done
-            eta = min(files_remaining * avg_file / (mbs * 1e6), 7200)
+        if mbs_eta > 0.1 and files_remaining > 0:
+            # calculate average file size: the files this run has finished, counted
+            # by _mark_finished() as they finished, and the known sizes of the
+            # files still in flight
+            avg_file = done_size_sum
+            known_counter = done_size_count
+            for status, record in tracked_records:
+                if status in ("ok", "fail", "aborted", "stopped"):
+                    continue
+                size = self._known_size(record)
+                if size > 0: # if we know the amount of total bytes the download will take
+                    avg_file += size
+                    known_counter += 1
+            try:
+                avg_file = avg_file / known_counter
+            except ZeroDivisionError:
+                avg_file = 0
+
+            dl_size_left = 0
+            tracked_active_count = 0
+            for status, record in tracked_records:
+                if status in ("ok", "fail", "aborted", "stopped"):
+                    continue
+
+                tracked_active_count += 1
+                size = self._known_size(record)
+                if size > 0:
+                    dl_size_left += size - record.done_bytes
+                else:
+                    dl_size_left += avg_file
+
+            # Add remaining queued files that haven't been picked up by workers yet
+            queued_files = files_remaining - tracked_active_count
+            if queued_files > 0:
+                dl_size_left += queued_files * avg_file
+
+            raw_eta = dl_size_left / (mbs_eta * 1e6)
+            if raw_eta >= 7200:
+                eta = None
+            else:
+                eta = raw_eta
         else:
-            eta = 0.0
+            eta = None
 
         el = (t_end - t0) if t_end else ((now - t0) if t0 else 0.0)
         # No phase sentence here on purpose: the GUI owns wording and language,
@@ -824,7 +908,7 @@ class Engine:
                 "speed_mbs": round(mbs, 3),
                 "dl_done": dl_done, "dl_total": dl_tot,
                 "ok": ok, "fail": fail, "kills": kills,
-                "eta_s": round(eta, 1),
+                "eta_s": round(eta, 1) if eta is not None else None,
                 "bytes_total": total_downloaded,
                 "extract_done": url_done, "extract_total": url_tot,
                 "active": dls, "stage": stage, "elapsed_s": round(el, 1),
