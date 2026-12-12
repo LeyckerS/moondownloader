@@ -36,6 +36,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   have ended no longer count. With no estimate, nothing moving or two hours and
   more, `eta_s` is `None` and the GUI shows "—".
   Thanks to [@8nt0n](https://github.com/8nt0n) (#85, #166, landed as #214).
+- **The GB counter stopped growing on long runs.** `bytes_total`, the GB figure on
+  the GUI's Downloaded card and summary and in the CLI's progress line and final
+  `Done in ... | X GB @ Y MB/s`, was summed off the samples the live speed is read
+  from, and those keep only the newest 200,000 chunks. Measured on a 13 MB
+  datanodes download at 11 MB/s, a chunk averages 65 kB, so the counter stalled
+  near 13 GB and from then on followed the size of recent chunks, down as well as
+  up; the CLI's closing average rate went with it. The samples now keep a running
+  total of every byte appended, which `bytes_total` reads, and stay bounded as
+  before. `tests/test_bytes_total.py` pushes past the cap.
 - **A square appeared behind the progress rings during a run.** The ring's glow is
   a `drop-shadow` on its `<svg>`, and an inline SVG clips to its own box, so the
   glow stopped dead at the box's edges and read as a square patch behind the
