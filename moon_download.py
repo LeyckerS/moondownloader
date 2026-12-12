@@ -449,6 +449,25 @@ class _StallKill(Exception):
     pass
 
 
+_CONTENT_RANGE = re.compile(r"bytes\s+(?:\d+-\d+|\*)\s*/\s*(\d+)", re.IGNORECASE)
+
+
+def _file_size(status: int, headers, resume: int) -> int:
+    """The whole file's size from a 200 or 206 answer, or 0 when it does not say.
+
+    A resumed 206 carries only the bytes after the offset, and Content-Range is
+    the header that names the total. Content-Length plus the offset is the
+    fallback. With neither, the size stays unknown: the offset alone would read
+    as a finished file while the rest of it is still arriving.
+    """
+    if status == 206:
+        total = _CONTENT_RANGE.fullmatch(headers.get("Content-Range", "").strip())
+        if total:
+            return int(total.group(1))
+    length = headers.get("Content-Length", "").strip()
+    return int(length) + resume if length.isdecimal() else 0
+
+
 @dataclass(frozen=True)
 class DiskFullError:
     """The first ENOSPC observed during one front-end run."""
@@ -562,7 +581,7 @@ async def download_file(
                     resume = 0
                     note(f"{rec.filename}: server ignored the resume request (HTTP 200) — restarting from zero")
 
-                file_size = int(r.headers.get("Content-Length", 0)) + resume
+                file_size = _file_size(r.status, r.headers, resume)
                 if file_size > 0:
                     rec.file_bytes = file_size
 

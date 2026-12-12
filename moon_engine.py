@@ -612,7 +612,7 @@ class Engine:
         Both happen in one hold of the lock that snapshot() reads statuses under,
         so a snapshot sees the file either still in flight or counted, never
         neither. done_bytes is what reached the disk, so the larger of the two
-        holds even when file_bytes is only a resume offset (see _known_size()).
+        holds even when the headers under-reported file_bytes (see _known_size()).
         """
         size = max(rec.file_bytes, rec.done_bytes)
         with self._lock:
@@ -625,10 +625,12 @@ class Engine:
     def _known_size(rec) -> int:
         """rec.file_bytes if it is a size, else 0.
 
-        A size the transfer has already passed is not one. download_file() sizes
-        a file as Content-Length plus the resume offset, so a resumed HTTP 206
-        without Content-Length records the offset alone and done_bytes grows past
-        it: file_bytes - done_bytes would then cancel other files' bytes.
+        A size the transfer has already passed is not one. Headers that
+        under-report a file let done_bytes grow past file_bytes, and
+        file_bytes - done_bytes would then cancel other files' bytes. A resumed
+        HTTP 206 without Content-Length did exactly that, recording the resume
+        offset as the size, until download_file() read the total from
+        Content-Range.
         """
         return rec.file_bytes if rec.file_bytes >= rec.done_bytes else 0
 

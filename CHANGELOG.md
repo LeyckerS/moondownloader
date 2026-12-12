@@ -26,6 +26,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Thanks to [@harsh-thakkar7](https://github.com/harsh-thakkar7) (#57, #203).
 
 ### Fixed
+- **A resumed download could read 100% while it was still downloading.**
+  `download_file()` sized every answer as Content-Length plus the resume offset.
+  A resumed HTTP 206 carries only what is left after the offset, so from a server
+  that sent no Content-Length the offset alone became the file's size: the row
+  read 100% from the first chunk on, stall detection took the file for nearly done,
+  a full disk asked for 1 byte, and the finished file was reported at the offset's
+  size. The total now comes from `Content-Range` (`bytes 400-999/1000`), then from
+  Content-Length plus the offset, and is otherwise unknown until the transfer ends.
+  `tests/test_resume_206_size.py` resumes a file under each combination of headers
+  and reads its size and its GUI row at every chunk.
 - **The ETA read "2h 00m" for anything past two hours, and nothing until a first
   file had finished.** `snapshot()` multiplied the files left by the bytes
   downloaded per finished file, divided by the 3-second live speed, and clamped
