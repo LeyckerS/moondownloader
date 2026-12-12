@@ -256,6 +256,10 @@ class Engine:
             self._log_ring.append((str(msg), tag))
             self._log_total += 1
 
+    def _notice(self, msg):
+        """What moon_extract has to tell the person running the batch, for the LOG panel."""
+        self.log(f"    ⚠  {msg}", "warn")
+
     async def _until_stopped(self, coro):
         """Await coro as a task that stop() cancels, and raise _Stopped when it does.
 
@@ -322,9 +326,10 @@ class Engine:
                     self.log(f"    ✓  Saved: {filename}{spd}", "ok")
                     self._mark_finished(rec); mark_done_fn(); self._inc("_dl_done")
                 elif msg == "stall_killed" and self._get("_stop_flag"):
+                    # Not done: the .tmp stays for the next run to resume, so the
+                    # file is still one of the files remaining, not a completed one.
                     rec.status = "stopped"
                     self.log(f"    stop: {filename} interrupted; partial file kept", "warn")
-                    mark_done_fn(); self._inc("_dl_done")
                 elif msg == "aborted_disk_full":
                     rec.status = "aborted"
                 elif msg == "stall_killed":
@@ -647,6 +652,9 @@ class Engine:
         self._on_done()
 
     def _on_done(self):
+        # Before _running drops, so it cannot take back the relay of a start() after it.
+        if _moon_extract.on_notice == self._notice:
+            _moon_extract.on_notice = None
         with self._lock:
             self._running = False
             self._stop_flag = False
@@ -782,6 +790,9 @@ class Engine:
             api_key=eff["dn_apikey"],
             captcha_wait=eff["dn_captcha"],
             show_chrome=eff["dn_show_chrome"])
+        # The GUI has no console: what the captcha step asks of the person reaches
+        # the LOG panel through this. _on_done() takes it back.
+        _moon_extract.on_notice = self._notice
 
         self._proxies, skipped = _PROXY_POOL.load(self.proxy_path, is_default=True)
 

@@ -420,6 +420,8 @@ function setRunState(state) {
   $("#stateLabel").textContent = T(pillKey);
   const b = $("#btnStart");
   b.dataset.state = state;
+  // "Closing…" is not a button: a click there used to fall through to start().
+  b.disabled = state === "stopping";
   $("#startLabel").textContent = T(btnKey);
   if (state === "done" && prev !== "done") showSummary();
 }
@@ -1045,7 +1047,9 @@ async function poll() {
   try {
     const snap = await bridge.api.snapshot(ui.cursor);
     if (snap) {
-      if (snap.state && snap.state !== ui.runState) setRunState(snap.state);
+      // A snapshot the engine answered before it saw Stop still says "running".
+      if (snap.state && snap.state !== ui.runState
+          && !(ui.runState === "stopping" && snap.state === "running")) setRunState(snap.state);
       if (snap.metrics) renderMetrics(snap.metrics);
       if (snap.files) renderFiles(snap.files);
       if (snap.log && snap.log.length) { appendLog(snap.log); ui.cursor = snap.cursor; }
@@ -1135,7 +1139,14 @@ async function boot() {
   await bridge.connect();
 
   $("#btnStart").addEventListener("click", async () => {
-    if (ui.runState === "running") { setRunState("stopping"); await bridge.api.stop(); return; }
+    if (ui.runState === "stopping") return;
+    if (ui.runState === "running") {
+      setRunState("stopping");
+      const res = await bridge.api.stop();
+      // Still running, then: polls that say so are not taken for stale ones.
+      if (res && res.error) { toast(res.error, true); setRunState("running"); }
+      return;
+    }
     const cfg = readConfig();
     if (!cfg.links.length) { toast(T("toast_no_links"), true); return; }
     if (!cfg.out_folder) { toast(T("toast_no_folder"), true); return; }

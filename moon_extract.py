@@ -212,7 +212,9 @@ async def _ff_browser_extract(get_browser, url: str, file_id: str) -> str | None
     armed and not on a token appearing; and the first click opens an ad tab
     instead of submitting, so the tab is closed and the button pressed again.
     """
-    browser = await get_browser()
+    # Revalidated like a datanodes extraction, so a Chrome that crashed is
+    # respawned here too instead of failing every browser step after it.
+    browser = await ensure_live_browser(await get_browser())
     found: list[str] = []
 
     async def _on_response(resp):
@@ -280,7 +282,8 @@ async def _ff_browser_extract(get_browser, url: str, file_id: str) -> str | None
                     return None
                 _d(f"ff {file_id}: download click {attempt + 1}")
                 t_click = time.monotonic()
-                while not found and time.monotonic() - t_click < 8.0                         and time.monotonic() < deadline:
+                while (not found and not page.is_closed()
+                       and time.monotonic() - t_click < 8.0 and time.monotonic() < deadline):
                     await asyncio.sleep(0.2)
 
             if found:
@@ -605,11 +608,21 @@ async def prepare_datanodes_context(context) -> None:
         pass
 
 
+class PageGone(Exception):
+    """The page under an extraction is gone: Chrome crashed or was closed, or the tab crashed."""
+
+
 async def _dn_eval(page, js, arg=None, default=None, tries: int = 4):
     """page.evaluate() that survives a navigation landing mid-call.
 
     *Step 1 is a form-POST navigation, so Playwright will raise "Execution context
     was destroyed" on any probe that overlaps it. Retry instead of trusting.*
+
+    A page that is gone raises PageGone instead. Every polling loop of the flow
+    reads the page through here, and a dead page read as "not ready yet" kept
+    them polling it until their budgets ran out, up to 7 minutes. Playwright 1.63
+    says "has been closed" within 0.06 s of chrome.exe going away, and "Target
+    crashed" on every call to a tab whose renderer died, which stays open.
     """
     from playwright.async_api import Error as PlaywrightError
     for i in range(tries):
@@ -617,6 +630,8 @@ async def _dn_eval(page, js, arg=None, default=None, tries: int = 4):
             return await (page.evaluate(js, arg) if arg is not None else page.evaluate(js))
         except PlaywrightError as e:
             msg = str(e)
+            if page.is_closed() or "has been closed" in msg or "Target crashed" in msg:
+                raise PageGone("Chrome closed or crashed under the extraction") from None
             if ("Execution context was destroyed" not in msg
                     and "Target closed" not in msg and "navigation" not in msg):
                 return default
@@ -932,6 +947,18 @@ async def _dn_click_turnstile(page) -> str:
         return ""
 
 
+# Where moon_extract speaks to the person running the batch, as opposed to the
+# MOON_DEBUG trace: the console always, and a callable taking the message when one
+# is set. The GUI engine sets it to its LOG panel for the length of a run.
+on_notice = None
+
+
+def _notice(msg: str) -> None:
+    print(f"\n  >>> {msg} <<<\n", flush=True)
+    if on_notice is not None:
+        on_notice(msg)
+
+
 async def dn_solve_turnstile(page, headless: bool) -> bool:
     """Get a Turnstile token: auto-click first, then leave it to the human.
 
@@ -975,16 +1002,14 @@ async def dn_solve_turnstile(page, headless: bool) -> bool:
                 return False
             if not SHOW_CHROME:
                 break
-            print("\n  >>> Tick the 'Verify you are human' checkbox in the browser "
-                  f"window (waiting {int(DN_MANUAL_CAPTCHA_TIMEOUT)}s) <<<\n",
-                  flush=True)
+            _notice("Tick the 'Verify you are human' checkbox in the browser "
+                    f"window (waiting {int(DN_MANUAL_CAPTCHA_TIMEOUT)}s)")
 
         await asyncio.sleep(0.6)
 
     if not headless and not SHOW_CHROME:
-        print("\n  >>> Turnstile wants a manual tick, but Chrome is hidden: switch on "
-              "'Show Chrome' (MOON_SHOW_CHROME=1) and run the link again <<<\n",
-              flush=True)
+        _notice("Turnstile wants a manual tick, but Chrome is hidden: switch on "
+                "'Show Chrome' (MOON_SHOW_CHROME=1) and run the link again")
     _d("turnstile never solved")
     return False
 
@@ -1271,6 +1296,8 @@ async def _extract_datanodes_on_context(context, url: str, headless: bool,
                 named["name"] = dn_pick_name(await _dn_eval(page, DN_NAME_JS))
             cookies_str = "; ".join(f"{c['name']}={c['value']}"
                                     for c in await context.cookies())
+    except PageGone:
+        raise                       # the caller's retry gets a fresh Chrome
     except Exception as e:
         # Catch and log unexpected extraction errors during datanodes flow.
         _d("datanodes:", type(e).__name__, str(e)[:120])
@@ -1336,6 +1363,7 @@ import subprocess
 import sys
 import urllib.error
 import urllib.request
+import weakref
 
 CDP_PORT      = _num(os.environ.get("MOON_CDP_PORT"), "9222", lo=1, hi=65535)
 CHROME_PATH   = os.environ.get("MOON_CHROME_PATH", "").strip()
@@ -1367,6 +1395,10 @@ DN_LANES = _num(os.environ.get("MOON_DN_LANES"), "3", lo=1, hi=8)
 
 _CHROME_PROC   : subprocess.Popen | None = None
 _CDP_BROWSER   = None
+# Every Chrome open_browser() attached to over CDP: the live one and any a respawn
+# replaced. BrowserGate hands out the handle it got first for the whole run, so
+# ensure_live_browser() has to know an old one for the shared Chrome too.
+_ATTACHED      : weakref.WeakSet = weakref.WeakSet()
 _BROWSER_LOCK  = asyncio.Lock()
 _PW_INSTANCE            = None    # stashed so a mid-run respawn needs no caller change
 _LAST_LAUNCH_ARGS: list = []
@@ -1544,6 +1576,9 @@ async def open_browser(pw, launch_args: list[str], headless: bool | None = None)
         if not _cdp_alive(port):
             ok = await _spawn_chrome(exe, port, profile, kw["headless"])
             if not ok:
+                # Started but never answering: nothing closes it once the fallback
+                # is handed out, since teardown closes only what it was given.
+                _end_spawned_chrome()
                 print(f"MoonDownloader: could not start {exe} on port {port}; "
                       "falling back to Playwright's Chromium.", file=sys.stderr)
                 return await pw.chromium.launch(**kw), False
@@ -1552,10 +1587,12 @@ async def open_browser(pw, launch_args: list[str], headless: bool | None = None)
         try:
             _CDP_BROWSER = await pw.chromium.connect_over_cdp(f"http://127.0.0.1:{port}")
         except PlaywrightError as e:
+            _end_spawned_chrome()
             print(f"MoonDownloader: CDP attach failed ({str(e)[:70]}); "
                   "falling back to Playwright's Chromium.", file=sys.stderr)
             return await pw.chromium.launch(**kw), False
 
+        _ATTACHED.add(_CDP_BROWSER)
         _d(f"attached to real Chrome: {exe} (port {port}, profile {profile})")
         return _CDP_BROWSER, True
 
@@ -1579,8 +1616,14 @@ async def ensure_live_browser(browser):
     closed" for every remaining file, forever. Calling this at the top of every
     extract_datanodes() re-derives a live handle transparently; callers never see
     the respawn.
+
+    That handle can be one a respawn already replaced: BrowserGate keeps the one
+    it got first. An extractor holding it while another respawns Chrome waits for
+    that respawn on _BROWSER_LOCK and gets the new Chrome, and a Chrome that dies
+    again later is respawned again. Checking for the live handle only, as before,
+    handed the dead one back and failed the retry, and respawned Chrome once a run.
     """
-    if not USE_REAL_CHROME or not is_shared_browser(browser):
+    if not USE_REAL_CHROME or not (is_shared_browser(browser) or browser in _ATTACHED):
         return browser
     if browser.is_connected():
         return browser
@@ -1609,7 +1652,7 @@ async def close_browser(browser, shared: bool | None = None) -> None:
 
 async def shutdown_chrome() -> None:
     """Detach from and terminate the spawned Chrome. Call once, at the very end."""
-    global _CDP_BROWSER, _CHROME_PROC
+    global _CDP_BROWSER
     await _drop_lanes()
     if _CDP_BROWSER is not None:
         try:
@@ -1617,16 +1660,23 @@ async def shutdown_chrome() -> None:
         except Exception:
             pass  # best-effort close during shutdown
         _CDP_BROWSER = None
-    if _CHROME_PROC is not None:
+    _end_spawned_chrome()
+
+
+def _end_spawned_chrome() -> None:
+    """Terminate the Chrome _spawn_chrome() started, if one is still on record."""
+    global _CHROME_PROC
+    if _CHROME_PROC is None:
+        return
+    try:
+        _CHROME_PROC.terminate()
+        _CHROME_PROC.wait(timeout=8)
+    except (subprocess.TimeoutExpired, OSError):
         try:
-            _CHROME_PROC.terminate()
-            _CHROME_PROC.wait(timeout=8)
-        except (subprocess.TimeoutExpired, OSError):
-            try:
-                _CHROME_PROC.kill()
-            except Exception:
-                pass  # last-resort kill; nothing further we can do if this fails
-        _CHROME_PROC = None
+            _CHROME_PROC.kill()
+        except Exception:
+            pass  # last-resort kill; nothing further we can do if this fails
+    _CHROME_PROC = None
 
 
 # ── deferred launch ───────────────────────────────────────────────────────────
@@ -1700,6 +1750,7 @@ class BrowserGate:
 
     async def aclose(self) -> None:
         """Tear down browser then driver, in that order. No-op if nothing opened."""
+        global _PW_INSTANCE
         async with self._lock:
             browser, pw, shared = self._browser, self._pw, self._shared
             self._closed  = True
@@ -1712,6 +1763,8 @@ class BrowserGate:
                 # spawned the Chrome it never got to hand back.
                 await shutdown_chrome()      # lanes, CDP handle, the process
             if pw is not None:
+                if _PW_INSTANCE is pw:
+                    _PW_INSTANCE = None     # a stopped driver respawns no Chrome
                 try:
                     await pw.stop()
                 except Exception:

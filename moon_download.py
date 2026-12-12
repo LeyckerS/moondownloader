@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import collections
+import contextlib
 import datetime
 import errno
 import io
@@ -581,6 +582,34 @@ class _StallKill(Exception):
     pass
 
 
+async def _until_killed(aw, kill_evt: asyncio.Event):
+    """Await aw, or cancel it and raise _StallKill as soon as kill_evt is set."""
+    task = asyncio.ensure_future(aw)
+    killed = asyncio.ensure_future(kill_evt.wait())
+    try:
+        await asyncio.wait((task, killed), return_when=asyncio.FIRST_COMPLETED)
+    finally:
+        killed.cancel()
+        if not task.done():
+            task.cancel()
+            await asyncio.wait((task,))
+    if task.cancelled():
+        raise _StallKill()
+    return task.result()
+
+
+async def _close_on_kill(response, kill_evt: asyncio.Event) -> None:
+    """Close response once kill_evt is set: a read waiting for data fails at once."""
+    await kill_evt.wait()
+    response.close()
+
+
+async def _pause(seconds: float, kill_evt: asyncio.Event) -> None:
+    """The wait before a retry, which kill_evt cuts short."""
+    with contextlib.suppress(_StallKill):
+        await _until_killed(asyncio.sleep(seconds), kill_evt)
+
+
 _CONTENT_RANGE = re.compile(r"bytes\s+(?:\d+-\d+|\*)\s*/\s*(\d+)", re.IGNORECASE)
 
 
@@ -669,6 +698,9 @@ async def download_file(
         if fatal_control.is_set():
             return False, "aborted_disk_full", 0
         resume = os.path.getsize(tmp) if os.path.exists(tmp) else 0
+        if kill_evt.is_set():
+            # Killed while the last attempt was failing: no fresh request after it.
+            return False, "stall_killed", resume
         file_size = 0
         downloaded = resume
         last_write_bytes = 0
@@ -697,7 +729,15 @@ async def download_file(
                 req_kwargs["proxy"] = dl_proxy
                 req_kwargs["proxy_auth"] = dl_proxy_auth
 
-            async with dl_session.get(proxy_url, **req_kwargs) as r:
+            async with contextlib.AsyncExitStack() as stack:
+                # The kill check below runs as each chunk arrives. These two reach
+                # what it cannot: a request still waiting for its headers, and a
+                # read on a socket gone quiet. Both sat out the sock_read timeout
+                # (90 s, 120 s through a proxy) before Stop could end them.
+                request = dl_session.get(proxy_url, **req_kwargs)
+                r = await _until_killed(request.__aenter__(), kill_evt)
+                stack.push_async_exit(request)
+                stack.callback(asyncio.ensure_future(_close_on_kill(r, kill_evt)).cancel)
                 if fatal_control.is_set():
                     return False, "aborted_disk_full", downloaded
                 if r.status == 416:
@@ -735,8 +775,6 @@ async def download_file(
                             return False, "aborted_disk_full", downloaded
                         if not chunk:
                             break
-                        if kill_evt.is_set():
-                            raise _StallKill()
                         now = time.monotonic()
                         downloaded += len(chunk)
                         speed_win.append((now, len(chunk)))
@@ -744,6 +782,8 @@ async def download_file(
                         bytes_acc.append((now, len(chunk)))
                         buf.append(chunk)
                         bufsz += len(chunk)
+                        if kill_evt.is_set():
+                            raise _StallKill()
                         if bufsz >= WRITE_BUF:
                             data = b"".join(buf)
                             buf = []
@@ -792,6 +832,18 @@ async def download_file(
                         last_write_bytes = len(data)
                         write_persisted_before = os.path.getsize(tmp)
                         await loop.run_in_executor(_POOL, _write, f, data)
+                except (_StallKill, aiohttp.ClientError, asyncio.TimeoutError):
+                    if not kill_evt.is_set():
+                        raise
+                    # Stopped, or killed as a stall: what arrived goes to the .tmp
+                    # first, or the next attempt fetches up to WRITE_BUF of it again
+                    # (a whole file below 16 MiB restarted from zero).
+                    if buf and not fatal_control.is_set():
+                        data = b"".join(buf)
+                        last_write_bytes = len(data)
+                        write_persisted_before = os.path.getsize(tmp)
+                        await loop.run_in_executor(_POOL, _write, f, data)
+                    raise _StallKill() from None
                 finally:
                     f.close()
 
@@ -815,7 +867,7 @@ async def download_file(
                 return False, "aborted_disk_full", downloaded
             note(f"timeout att {att+1}", "retry")
             if att < DL_INNER_RETRIES - 1:
-                await asyncio.sleep(1 + att)
+                await _pause(1 + att, kill_evt)
                 continue
             return False, "timeout", downloaded
         except OSError as e:
@@ -848,7 +900,7 @@ async def download_file(
                 return False, "aborted_disk_full", downloaded
             note(f"connection dropped att {att+1}", "retry")
             if att < DL_INNER_RETRIES - 1:
-                await asyncio.sleep(0.5 * (att + 1))
+                await _pause(0.5 * (att + 1), kill_evt)
                 continue
             return False, "connection dropped", downloaded
         except Exception as e:
@@ -857,7 +909,7 @@ async def download_file(
             err = str(e)
             note(f"error att {att+1}: {err}", "retry")
             if att < DL_INNER_RETRIES - 1 and ("ContentLengthError" in err or "not enough data" in err.lower()):
-                await asyncio.sleep(0.5 * (att + 1))
+                await _pause(0.5 * (att + 1), kill_evt)
                 continue
             return False, err, downloaded
 
