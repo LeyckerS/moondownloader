@@ -2,7 +2,7 @@
 
 # 🌙 Moon Downloader
 
-### **V4.5**
+### **V4.6**
 
 **Bulk file downloader** — real-Chrome extraction for datanodes.to, pure-HTTP extraction for fuckingfast.co, aiohttp streaming, and a GUI that runs on Edge WebView2.
 
@@ -97,7 +97,22 @@ files done, 0 failed, no browser window opened. Method and instrumentation in
 
 ---
 
-## 🌗 What V4.5 is
+## 🌗 What V4.6 is
+
+**Stop keeps what it downloaded.** A download reaches the disk in 16 MiB batches, and 4.5's Stop
+threw away the batch in hand, so a file under 16 MiB restarted from zero; 4.6 writes what has arrived
+first, and the next run resumes after it. Stop no longer waits out a download whose server has gone
+quiet (90 s on 4.5), and the Completed card counts only the files that finished, so a download Stop
+interrupted stays among the files remaining. **A Chrome crash is caught in seconds.** On 4.5 every
+extraction on a crashed Chrome polled its dead page until its budget ran out, up to 7 minutes; 4.6
+ends it at once, and the link's own retry runs it again on a fresh Chrome. The rest: the Start/Stop
+button does nothing while the run stops, a Chrome that never answered on its debugging port is closed
+before the fallback to Chromium, and the captcha hints reach the GUI's log as well as the console.
+Full detail in [CHANGELOG.md](CHANGELOG.md).
+
+---
+
+## 🌘 What V4.5 was
 
 **Chrome stays off your desktop.** A datanodes run, or a fuckingfast link whose `/go` asks for a
 captcha, used to put Chrome's window on screen for the whole run. Chrome cannot go headless —
@@ -107,7 +122,7 @@ CLI, puts it back on screen to watch a host's pages when a site change breaks th
 captcha by hand. **Stop ends the run while datanodes links are extracting.** With more extractors than
 pages, Stop could sit on "Closing…" for good; it now cancels every extraction, on a page or waiting for
 one, closes Chrome and ends the run within a second, and an interrupted link is extracted again by the
-next run instead of counting as failed. The rest is a unit fix from an outside contributor: the
+next run instead of counting as failed. The rest was a unit fix from an outside contributor: the
 Downloaded card and the run summary showed GiB under a GB label, and now agree with the phase line and
 the CLI. Full detail and credits in [CHANGELOG.md](CHANGELOG.md).
 
@@ -460,7 +475,7 @@ python render_gui.py out/           # renders at 2554x1400 and 1440x900 + overfl
 python moon_engine.py          # headless engine: prints a snapshot and exits
 ```
 
-313 tests, and they need no browser, no display and no Playwright install: Chrome and the network are
+331 tests, and they need no browser, no display and no Playwright install: Chrome and the network are
 stubbed at the `moon_extract` boundary, so the suite runs anywhere. CI byte-compiles every tracked
 Python file on **3.10 through 3.14**, runs `ruff` against a pinned version, checks that every runtime
 dependency carries an upper bound, and runs the suite — on every push and every pull request
