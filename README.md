@@ -2,7 +2,7 @@
 
 # 🌙 Moon Downloader
 
-### **V4.3**
+### **V4.4**
 
 **Bulk file downloader** — real-Chrome extraction for datanodes.to, pure-HTTP extraction for fuckingfast.co, aiohttp streaming, and a GUI that runs on Edge WebView2.
 
@@ -97,14 +97,31 @@ files done, 0 failed, no browser window opened. Method and instrumentation in
 
 ---
 
-## 🌗 What V4.3 is
+## 🌗 What V4.4 is
+
+**A datanodes link with only its code saves the file under its real name.** A share link can be the
+bare `datanodes.to/{code}`, and on 4.3 its file was saved under that code, with no name and no
+extension — the file URL datanodes hands over is a token URL now and names nothing. 4.4 reads the name
+from the download page itself, and the download folder records the name each such link got in
+`.moondownloader-names.json`, so a restart resumes every file under the name it started with and
+never under another link's. Measured on the live site: the 13 MB test file lands under its real name,
+at the same size and SHA-256. The rest is accounting, most of it from outside contributors: an ETA
+that counts every byte left instead of stopping at two hours, a resumed download that read 100% from
+its first chunk, a GB counter that stalled near 13 GB on long runs, a headline speed in MiB/s beside
+per-file rates in MB/s, a failed re-extraction after a stall kill that left both front-ends waiting
+forever, and a square behind the progress rings. Full detail and credits in
+[CHANGELOG.md](CHANGELOG.md).
+
+---
+
+## 🌘 What V4.3 was
 
 **datanodes.to works again.** The site redesigned its step-2 page: "Free download" now sits beside a
 Premium link that reads "Download now", and once the free button turned into a countdown the
 extractor pressed the Premium link and the tab left for `/premium` — so on 4.2 every datanodes link
 fails after the 7-minute step-2 budget. The extractor now never presses a control that navigates or
 reads Premium, takes the file URL from the JSON answer the page itself receives, and keeps the tab on
-datanodes so an ad cannot take it. Measured on the live site: extraction in about 15 s. The rest is
+datanodes so an ad cannot take it. Measured on the live site: extraction in about 15 s. The rest was
 accounting and CI, from outside contributors: a COMPLETED card that showed a full green bar when most
 files had failed (failures now show in the failure colour), a stall-killed link counted twice as
 extracted, environment variables that could stop the program at import, a live speed in MiB/s beside
@@ -426,7 +443,7 @@ python render_gui.py out/           # renders at 2554x1400 and 1440x900 + overfl
 python moon_engine.py          # headless engine: prints a snapshot and exits
 ```
 
-193 tests, and they need no browser, no display and no Playwright install: Chrome and the network are
+275 tests, and they need no browser, no display and no Playwright install: Chrome and the network are
 stubbed at the `moon_extract` boundary, so the suite runs anywhere. CI byte-compiles every tracked
 Python file on **3.10 through 3.14**, runs `ruff` against a pinned version, checks that every runtime
 dependency carries an upper bound, and runs the suite — on every push and every pull request

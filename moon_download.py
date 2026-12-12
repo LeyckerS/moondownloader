@@ -22,7 +22,7 @@ import aiohttp
 from moon_extract import dn_file_code, dn_link_names_file, referer_for
 import moon_extract as _moon_extract
 
-VERSION = "v4.3"
+VERSION = "v4.4"
 
 DEFAULT_DL_FOLDER = os.path.join(os.path.expanduser("~"), "Downloads", "datanodes")
 
