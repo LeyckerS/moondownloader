@@ -13,6 +13,44 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Unit tests for `Engine.snapshot()`**, the contract both front-ends poll
+  several times a second and every display bug so far went through untested.
+  Eleven tests in `tests/test_snapshot.py`, beside #180's three outcome-count
+  tests, pin the stage machine (idle, extracting, downloading, done, and a clock
+  that stops when the run does), the log cursor that hands each line out exactly
+  once, a speed and ETA that stay at zero instead of dividing by zero before the
+  first byte, and `start()` clearing the previous run's totals. Nothing sleeps and
+  no run is driven: the counters are set directly and the run is stubbed, so the
+  file takes well under a second.
+  Thanks to [@harsh-thakkar7](https://github.com/harsh-thakkar7) (#57, #203).
+
+### Fixed
+- **A square appeared behind the progress rings during a run.** The ring's glow is
+  a `drop-shadow` on its `<svg>`, and an inline SVG clips to its own box, so the
+  glow stopped dead at the box's edges and read as a square patch behind the
+  download and ok rings. Containment was ruled out: with `content-visibility`
+  off the square stayed. `.ring` now lets the SVG overflow,
+  which removes the square in every state and keeps the glow. Measured on the
+  edge of the ring's box, the luminance step went from 18 to at most 3. Thanks to
+  [@kmassoud05](https://github.com/kmassoud05), who traced it to the glow filter
+  (#64, #186, landed as #212).
+- **A link whose re-extraction failed after a stall kill was never counted**, so
+  both front-ends waited forever. A stall kill re-queues the link for extraction;
+  when that failed, the engine's failure branch skipped re-extractions, and the CLI
+  could not tell one apart at all because it never recorded the kill on the link.
+  A failed re-extraction now counts once as a failure in both, and is still never
+  retried. `tests/test_stall_reextraction.py` drives both front-ends through it,
+  bounded so that a regression fails instead of hanging the job. Thanks to
+  [@ashishbot120](https://github.com/ashishbot120) (#178, #184, landed as #211).
+- **The aggregate speed was in MiB/s while the per-file rates beside it were in
+  MB/s.** `snapshot()` divided the trailing 3-second byte window by 1,048,576,
+  but both front-ends label it MB/s and the per-file rates divide by 1e6 since
+  #194, so the headline speed read 4.9% below the files it summarised. It divides
+  by 1e6 now, and so does the ETA that reads it back. A test walks the engine's
+  syntax tree, so a MiB divisor cannot creep back. With #194 this closes #84.
+  Thanks to [@shaktimaan00](https://github.com/shaktimaan00) (#84, #206).
+
 ## [4.3] — 2026-12-09
 
 A repair release. datanodes.to redesigned its download page, and on 4.2 every
