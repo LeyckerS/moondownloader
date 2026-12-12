@@ -13,6 +13,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.4] — 2026-12-12
+
+A fix release. A bare `datanodes.to/{code}` link saved its file under the code,
+with no name and no extension; 4.4 reads the name from the download page and keeps
+it across restarts with a small record in the download folder. The rest is
+accounting — an ETA that stopped at two hours and stayed blank until a file had
+finished, a resumed download that read 100% from its first chunk, a GB counter that
+stalled on long runs, a headline speed in MiB/s, and a failed re-extraction that
+left both front-ends waiting forever — plus a square behind the progress rings,
+tests for `Engine.snapshot()` and read-only CI tokens. Five entries came from
+outside contributors.
+
 ### Added
 - **Unit tests for `Engine.snapshot()`**, the contract both front-ends poll
   several times a second and every display bug so far went through untested.
