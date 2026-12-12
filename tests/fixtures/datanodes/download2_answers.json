@@ -1,0 +1,11 @@
+{
+  "url": {
+    "url": "https%3A%2F%2Fnode7.datanodes.to%3A8443%2Fd%2F0123456789abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz%2Fexample.part01.rar"
+  },
+  "reload": {
+    "reload": true
+  },
+  "error": {
+    "error": "Synthetic error from the server"
+  }
+}

@@ -13,6 +13,99 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.3] — 2026-12-09
+
+A repair release. datanodes.to redesigned its download page, and on 4.2 every
+datanodes link fails after the 7-minute step-2 budget; 4.3 extracts from the new
+page and keeps the tab on the site. The rest is accounting and CI — a COMPLETED
+card that looked finished when most files had failed, a stall-killed link counted
+twice as extracted, environment variables that could stop the program at import, a
+live speed in MiB/s beside an average in MB/s, and a CI job that renders the GUI —
+plus three Dependabot pins. Every entry except the datanodes fix and the pins came
+from an outside contributor.
+
+### Added
+- **CI renders the GUI on every change under `web/`.** `node --check web/app.js`
+  proves the file parses and nothing more: a page can parse and still throw while
+  the mock engine fills, grow wider than the viewport or never draw its rows. A
+  `render-gui` job now runs `render_gui.py` in headless Chromium and uploads the
+  screenshots whether it passes or fails, since a failing run is the one worth
+  looking at. It also watches `render_gui.py`, `requirements.txt` and
+  `constraints.txt`, because a Playwright bump changes what the render produces.
+  `render_gui.py` now names the viewport that broke, keeps a `*_broken.png` and
+  carries on to the next size instead of stopping on a raw `TimeoutError`, and
+  `tests/test_web_gui_workflow.py` guards the wiring.
+  Thanks to [@harsh-thakkar7](https://github.com/harsh-thakkar7) (#179, #195).
+
+### Changed
+- **`constraints.txt` pins moved** to `curl_cffi==0.16.3`, `greenlet==3.5.6` and
+  `playwright==1.63.0` (Dependabot, #187, #188, #209). The ranges in
+  `requirements.txt` are unchanged. Playwright 1.63 uses its own Chromium build, so
+  if datanodes may need the fallback browser (no Chrome or Edge installed), run
+  `playwright install chromium` again after reinstalling with the constraints file.
+
+### Fixed
+- **datanodes.to links download again after the site's redesign.** Step 2 is now a
+  two-lane panel: "Free download" beside a Premium lane whose link reads "Download now".
+  The step-2 finder pressed "Free download", and once that button turned into a countdown
+  the only label left that read like a download was the Premium link, so it pressed that
+  too. The tab left for `/premium` and every datanodes link failed after the 7-minute
+  step-2 budget. A control that navigates (a link with a real `href`) or is labelled
+  Premium or torrent is never pressed now, and only the first line of a label counts,
+  since the buttons carry a subtitle. The file URL now comes back as JSON from the page's
+  own `download2` POST, after which the page navigates to it: the extractor takes the URL
+  from that answer, whatever the file host's URL looks like, and an answer without a URL
+  ends the attempt at once. Measured on the live site: extraction in about
+  15 s, and a 13,025,749-byte test file downloaded through `moon_cli.py` matching the
+  size the page advertises.
+- **datanodes extraction keeps the tab on datanodes.** Folded in from #196: a top-level
+  navigation anywhere but datanodes or a Cloudflare challenge is blocked, so an ad cannot
+  take the tab and the step-2 token with it. The navigation is aborted rather than failed
+  (#196 used `blockedbyclient`): any other error makes Chrome commit its error page over
+  step 2, which loses the page just as the ad would have. The page's own handoff to the
+  file host is blocked as well (its URL is in the `download2` answer), so Chrome never
+  downloads a copy of the file next to the engine's. That is also why #196's
+  `MOON_DN_BLOCK_SPAM_NAV=0` opt-out is not kept: switching the block off would hand the
+  file to Chrome.
+- **A run where most files failed looked finished.** The COMPLETED card counts every
+  file the engine is done with, failures included, so a run where 46 of 58 files
+  failed read `58 / 58` over a full green bar while the pipeline said "finished". The
+  number still counts progress, but once anything has failed the COMPLETED number and
+  its bar, the DOWNLOAD bar and the top progress bar turn the failure colour, and the
+  finished pipeline reads `completed with failures · 12 ok · 46 failed`. A run with no
+  failures looks exactly as before. `tests/test_snapshot.py` pins the counts the GUI
+  reads for all-success, mixed and all-failed runs. Thanks to
+  [@AfsarArif](https://github.com/AfsarArif) (#117, #180).
+- **A stall-killed link was counted twice as extracted.** A stall kill re-queues the
+  same link for extraction, and the worker counted `_url_done` once per queue entry,
+  so after any stall kill the GUI's extraction counter read `2 / 1` for the rest of
+  the run. The CLI never had the bug: it counts by record, through `mark_extraction`.
+  A re-extraction pass no longer counts again.
+  `tests/test_extract_done_accounting.py` drives a real stall against a loopback host
+  that trickles its body: `extract_done` came out 2 for one link, and is now 1. Found
+  while reproducing #178. Thanks to
+  [@harsh-thakkar7](https://github.com/harsh-thakkar7) (#205).
+- **An empty or malformed environment variable killed the program at import.**
+  `docs/CONFIGURATION.md` calls every variable optional, but `MOON_CDP_PORT`,
+  `MOON_DN_LANES` and `MOON_DN_CAPTCHA_WAIT` were parsed at module level with a bare
+  `int()` or `float()`. A value that would not cast raised `ValueError` before
+  argument parsing, so even `--help` died, and the empty string is such a value: it is
+  what an empty CI variable, a blank line in a sourced `.env` and PowerShell's
+  `$env:X = ""` all hand over. Each now falls back to its documented default and is
+  clamped into its valid range, and `configure()` parses its arguments the same way.
+  `MOON_DEBUG=0` also switched tracing on, because any non-empty value counted; `0`,
+  `no`, `off` and `false` now switch it off, in `moon_extract.py` and
+  `moon_bridge.py` alike. `tests/test_env_config.py` sets each variable in a real
+  subprocess. Thanks to [@harsh-thakkar7](https://github.com/harsh-thakkar7) (#193).
+- **A downloading file's speed was in MiB/s and its final average in MB/s.** Both are
+  labelled MB/s, but the live rate divided by 1,048,576 while the average, the reports
+  and `STALL_MIN_MBS` use 1,000,000, so a steady transfer's row read 3.8 MB/s and
+  jumped to 4.0 MB/s as it finished. The live rate now divides by 1,000,000 too; no
+  stall decision or ETA reads it. `tests/test_speed_units.py` drives `download_file`
+  with a scripted clock, and walks the AST so every `*_mbs` value stays divided by
+  `1e6`. This is the per-file half of #84. Thanks to
+  [@harsh-thakkar7](https://github.com/harsh-thakkar7) (#84, #194).
+
 ## [4.2] — 2026-09-09
 
 A maintenance release. The change you will see most is in the CLI: its progress

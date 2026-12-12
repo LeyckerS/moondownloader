@@ -193,6 +193,12 @@ class Engine:
         with self._lock:
             self._dls = max(0, self._dls - 1)
 
+    def mark_download_retry_failed(self):
+        with self._lock:
+            self._dl_done += 1
+            self._fail += 1
+            return self._dl_done >= self._dl_total
+
     def mark_download_aborted(self):
         with self._lock:
             self._dls = max(0, self._dls - 1)
@@ -389,11 +395,20 @@ class Engine:
                     await q.put((url, attempt+1, rec))
                     q.task_done(); continue
 
-                if not success and not is_re and not fatal_control.is_set():
+                if not success and not fatal_control.is_set():
                     self._inc("_fail"); failed_urls.append(url)
                     rec.status="fail"; mark_done_fn()
 
-                self._inc("_url_done"); q.task_done()
+                if not is_re:
+                    # A stall kill re-queues the same link for re-extraction,
+                    # so counting per queue entry counts it twice against
+                    # _url_total and the GUI reads 2/1 extracted. The first
+                    # pass already counted this link; the CLI's accounting has
+                    # guarded the same case by record since it was written
+                    # (mark_extraction, moon_engine.py:169) — this inline
+                    # counter missed the identical guard.
+                    self._inc("_url_done")
+                q.task_done()
 
             if my_tasks:
                 await asyncio.gather(*my_tasks, return_exceptions=True)
@@ -765,19 +780,23 @@ class Engine:
                 self._proxy_status = "empty_file"
 
         now = time.monotonic()
-        # 1. Live Speed (3-second window for UI display)
-        recent_live = [(t, b) for t, b in snap if t > now - 3.0]
-        if len(recent_live) > 1:
-            span_live = max(min(3.0, now - self._t0), 0.05)
-            mbs = sum(b for _, b in recent_live) / span_live / 1_048_576
+        recent = [(t, b) for t, b in snap if t > now - 3.0]
+        if len(recent) > 1:
+            span = max(min(3.0,now - t0),0.05)
+            # Decimal MB/s, the unit both front-ends label this with: they print
+            # "MB/s" and scale down to KB/s by 1024. Dividing by 1_048_576 here
+            # made the aggregate read 4.9% below the per-file rates printed
+            # beside it, for the same run. See #84.
+            mbs = sum(b for _, b in recent) / span / 1e6
         else:
             mbs = 0.0
 
-        # 2. Calculate smoothed eta rate
+        # The ETA has its own rate, averaged over 10 s instead of the 3 s live
+        # window, so the estimate does not jump with every swing of the speed.
         recent_eta = [(t, b) for t, b in snap if t > now - 10.0]
         if len(recent_eta) > 1:
             span_eta = max(min(10.0, now - self._t0), 0.05)
-            mbs_eta = sum(b for _, b in recent_eta) / span_eta / 1_048_576
+            mbs_eta = sum(b for _, b in recent_eta) / span_eta / 1e6
         else:
             mbs_eta = 0.0
         total_downloaded = sum(b for _, b in snap)
@@ -812,9 +831,7 @@ class Engine:
             if queued_files > 0:
                 dl_size_left += queued_files * avg_file
 
-            # to make it to mb
-            dl_size_left = dl_size_left / 1_048_576
-            raw_eta = dl_size_left / mbs_eta
+            raw_eta = dl_size_left / (mbs_eta * 1e6)
             if raw_eta >= 7200:
                 eta = None
             else:
