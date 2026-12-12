@@ -21,6 +21,9 @@ on:
       - ".github/dependabot.yml"
       - ".github/workflows/lint.yml"
 
+permissions:
+  contents: read
+
 jobs:
   syntax-check:
     runs-on: ubuntu-latest

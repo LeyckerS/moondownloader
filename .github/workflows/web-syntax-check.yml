@@ -17,6 +17,9 @@ on:
       - "constraints.txt"
       - ".github/workflows/web-syntax-check.yml"
 
+permissions:
+  contents: read
+
 jobs:
   javascript-syntax:
     runs-on: ubuntu-latest
