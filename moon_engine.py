@@ -75,6 +75,33 @@ if not HAVE_CURL_CFFI:
 print(f"datanodes: up to {DN_LANES} persistent browser window(s) "
       "(set MOON_DN_LANES to change)")
 
+class _ByteSamples(collections.deque):
+    """(time, bytes) for every received chunk, and the sum of all of them.
+
+    The deque keeps the newest samples for the live speed and the ETA's rate and
+    drops the oldest past maxlen, so the run's byte count cannot be summed off it:
+    past the cap the sum covered only the newest samples, and the GB counter
+    stopped growing. download_file() records each chunk with append(), from the
+    run's one event loop, so counting there sees every byte.
+    """
+
+    def __init__(self, maxlen: int):
+        super().__init__(maxlen=maxlen)
+        self.total = 0
+
+    def append(self, sample) -> None:
+        super().append(sample)
+        self.total += sample[1]
+
+    def extend(self, samples) -> None:
+        for sample in samples:
+            self.append(sample)
+
+    def clear(self) -> None:
+        super().clear()
+        self.total = 0
+
+
 class Engine:
 
     def __init__(self):
@@ -103,7 +130,7 @@ class Engine:
         self._ok         = 0; self._fail     = 0
         self._kills      = 0; self._browsers = 0
         self._dls        = 0
-        self._bytes_acc  : collections.deque = collections.deque(maxlen=200000)
+        self._bytes_acc  : _ByteSamples = _ByteSamples(maxlen=200000)
         self._t0         = 0.0
         self._t_end      = 0.0
         self._proxies    = 0
@@ -802,6 +829,7 @@ class Engine:
             ok       = self._ok; fail = self._fail
             kills    = self._kills; dls = self._dls
             snap     = list(self._bytes_acc)
+            total_downloaded = self._bytes_acc.total
             # Statuses are read inside the lock: _mark_finished() sets "ok" and
             # counts the file's size in one hold of it.
             tracked_records = [(r.status, r) for r in self._tracked.values()]
@@ -838,7 +866,6 @@ class Engine:
             mbs_eta = sum(b for _, b in recent_eta) / span_eta / 1e6
         else:
             mbs_eta = 0.0
-        total_downloaded = sum(b for _, b in snap)
         files_remaining  = dl_tot - dl_done
         if mbs_eta > 0.1 and files_remaining > 0:
             # calculate average file size: the files this run has finished, counted
