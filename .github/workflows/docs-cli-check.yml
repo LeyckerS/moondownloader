@@ -13,6 +13,9 @@ on:
       - "**.py"
       - ".github/workflows/docs-cli-check.yml"
 
+permissions:
+  contents: read
+
 jobs:
   docs-cli-flags:
     runs-on: ubuntu-latest

@@ -61,6 +61,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   syntax tree, so a MiB divisor cannot creep back. With #194 this closes #84.
   Thanks to [@shaktimaan00](https://github.com/shaktimaan00) (#84, #206).
 
+### Security
+- **The CI workflows ask for a read-only token.** `lint.yml`, `web-syntax-check.yml`
+  and `docs-cli-check.yml` declared no `permissions`, so each of their seven jobs
+  got the repository's default `GITHUB_TOKEN` scopes, which can include write
+  access. Each workflow now declares `contents: read`, which is all its jobs use:
+  they check the code out and run checks on it, and the Chromium cache and the
+  screenshot upload authenticate with the runner's own token, not this one. This
+  closes the seven `actions/missing-workflow-permissions` alerts from CodeQL, and
+  `tests/test_workflow_permissions.py` fails any workflow that declares no
+  read-only default.
+
 ## [4.3] — 2026-12-09
 
 A repair release. datanodes.to redesigned its download page, and on 4.2 every
