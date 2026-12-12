@@ -13,6 +13,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Chrome works off-screen now, and a Show Chrome switch puts it back on screen.**
+  A datanodes run, or a fuckingfast link `/go` refuses, put Chrome's window on the
+  desktop for the whole run. It cannot go headless, because Turnstile gives a headless
+  Chrome no token, so by default it is now an ordinary window parked outside every
+  monitor (`--window-position=-32000,-32000`), and its pages run as they do on screen:
+  measured on Chrome 159 the page reports `visible` throughout, with animation frames
+  at 60 per second and timers at full rate. **Show Chrome** in the datanodes panel,
+  saved in `settings.json`, or `MOON_SHOW_CHROME=1` for the CLI, launches it on screen
+  as before, to watch a host's pages when a site change breaks the flow. Two of
+  Chrome's own bubbles still landed on a monitor with the window hidden, so a hidden
+  launch also passes `--hide-crash-restore-bubble` and turns translation offers off in
+  the dedicated profile. Nobody can tick a captcha in a hidden window, so a Turnstile
+  that will not clear itself is no longer waited on for a person: the extractor stops
+  after its 45 s of automatic clicks and prints how to show Chrome. Verified on the
+  13 MB datanodes test file from the CLI and from the GUI, in both modes, with every
+  Chrome window checked every 50 ms: hidden, none reached a monitor; shown, the window
+  opened as before; every download matched the original's size and SHA-256.
+  `tests/test_show_chrome.py` covers the flags, the setting's path from the GUI and
+  from the environment, and the captcha hand-over.
+
 ### Fixed
 - **Stop could stay on "Closing…" for good while datanodes links were extracting.**
   With more extractors than datanodes pages (32 on 8, say), the extractors without a

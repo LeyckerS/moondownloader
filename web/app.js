@@ -40,6 +40,8 @@ const I18N = {
     dn_note: "Real Chrome + Turnstile: it opens pages, not windows",
     pages: "Pages", captcha: "Captcha", captcha_hint: "manual wait",
     autodetect: "autodetect", api_key: "API key", premium: "premium",
+    show_chrome: "Show Chrome", show_chrome_hint: "diagnostics",
+    show_chrome_note: "off: Chrome works off-screen · on: watch its pages, tick a captcha by hand",
     dn_api_note: "premium API key = direct JSON, no browser, no captcha",
     ff_ok: "curl_cffi active · falls back to the browser when /go asks for a captcha",
     ff_missing: "curl_cffi MISSING · pip install curl_cffi",
@@ -95,6 +97,8 @@ const I18N = {
     dn_note: "Chrome reale + Turnstile: apre pagine, non finestre",
     pages: "Pages", captcha: "Captcha", captcha_hint: "attesa manuale",
     autodetect: "autodetect", api_key: "API key", premium: "premium",
+    show_chrome: "Mostra Chrome", show_chrome_hint: "diagnostica",
+    show_chrome_note: "spento: Chrome lavora fuori schermo · acceso: vedi le pagine, spunti il captcha a mano",
     dn_api_note: "API key premium = JSON diretto, zero browser, zero captcha",
     ff_ok: "curl_cffi attivo · ripiega sul browser quando /go chiede un captcha",
     ff_missing: "curl_cffi MANCANTE · pip install curl_cffi",
@@ -782,6 +786,7 @@ function readConfig() {
     dn_captcha: Number($("#captcha").value),
     dn_chrome: $("#chromePath").value.trim(),
     dn_apikey: $("#apiKey").value,
+    dn_show_chrome: $("#showChrome").checked,
   };
 }
 
@@ -804,6 +809,7 @@ function applyConfig(cfg) {
   set("captcha", cfg.dn_captcha);
   if (cfg.dn_chrome != null) $("#chromePath").value = cfg.dn_chrome;
   if (cfg.dn_apikey != null) $("#apiKey").value = cfg.dn_apikey;
+  if (cfg.dn_show_chrome != null) $("#showChrome").checked = cfg.dn_show_chrome === true;
   syncDnChip();
 }
 
@@ -1124,6 +1130,7 @@ async function boot() {
     $(id).addEventListener("input", () => { syncDnChip(); scheduleSettingsSave(); });
   }
   $("#outFolder").addEventListener("input", scheduleSettingsSave);
+  $("#showChrome").addEventListener("change", scheduleSettingsSave);
 
   await bridge.connect();
 
@@ -1203,7 +1210,7 @@ class MockApi {
     this.log = [
       ["▶  85 links  ·  16 extractors  ·  8 streams  ·  3 retries  ·  v4.4", "info"],
       ["   fuckingfast: direct HTTP   ·   datanodes: 8 pages, captcha 30s", "dim"],
-      ["   chrome: C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe", "dim"],
+      ["   chrome: C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe  ·  window hidden", "dim"],
       ["   proxies: 12 loaded — rotating per download", "info"],
       ["  → sample-archive.part01.rar", "dim"],
       ["    ✓  Saved: sample-archive.part01.rar  (12.4 MB/s)", "ok"],
@@ -1252,7 +1259,7 @@ class MockApi {
       out_folder: "D:\\downloads", mode: "download", workers: 16, dl_streams: 8, retries: 3,
       dn_pages: 8, dn_captcha: 30,
       dn_chrome: "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
-      dn_apikey: "", links_text: Array.from({ length: 12 }, (_, n) =>
+      dn_apikey: "", dn_show_chrome: false, links_text: Array.from({ length: 12 }, (_, n) =>
         `https://${n % 3 ? "datanodes.to" : "fuckingfast.co"}/${(n + 1).toString(36).padStart(6, "0")}`).join("\n"),
     } };
   }

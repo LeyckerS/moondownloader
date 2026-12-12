@@ -27,7 +27,7 @@ path only.
 
 ---
 
-## datanodes.to: why a real Chrome, and why it is visible
+## datanodes.to: why a real Chrome, and why it is not headless
 
 "Verification failed / Error Code 600010" is not a click problem — the click lands.
 Cloudflare discards the browser before it evaluates anything. Playwright's bundled
@@ -44,8 +44,24 @@ signed build, a persistent profile. Verified: `navigator.webdriver` goes from `t
 Headless does not work either. Measured on Chromium 131 (headless shell, `--headless=new`,
 and with a persistent profile) the challenge platform answers **401** on
 `/cdn-cgi/challenge-platform/h/b/pat/...` every time and `cf-turnstile-response` stays
-empty indefinitely. `headless=False` is deliberate, which is also why a datanodes run is
+empty indefinitely. `headless=False` is deliberate, which is why a datanodes run used to be
 always visible.
+
+It is not visible any more by default: the window is parked off-screen instead
+(`--window-position=-32000,-32000`), and `Show Chrome` in the GUI, or `MOON_SHOW_CHROME=1`,
+puts it back on screen for diagnosis. Measured with Chrome 159 on two monitors, one at
+negative coordinates: the window stays off both, the page reports `visible` the whole time
+with animation frames at 60 per second and timers at full rate, and new tabs open in the same
+window, so Turnstile sees what it sees on screen. Two of Chrome's own windows still landed on a
+monitor, because Chrome places a bubble next to its window and then keeps it on a screen:
+"Restore pages?", shown after every run since Chrome is ended rather than closed
+(`--hide-crash-restore-bubble`), and "Translate this page?", shown for an English page in a
+Chrome set to another language. `--disable-features=Translate` and `--disable-translate` do
+not stop that one in Chrome 159; the profile preference `translate.enabled` does, so a hidden
+launch writes it into the dedicated profile. A `window.open()` that asks for a size opens a
+window of its own as well, and Chrome keeps that one on the nearest monitor too.
+`window.open()` without one opens a tab in the hidden window. No run on the datanodes test
+file opened a sized one.
 
 Chrome is autodetected on Windows (`Program Files`, `Program Files (x86)`, `LOCALAPPDATA`,
 falling back to Edge, which is branded Chromium and works the same), and on macOS/Linux in
@@ -66,7 +82,9 @@ pointer first — Turnstile weighs mouse entropy), then hands it over:
 >>> Tick the 'Verify you are human' checkbox in the browser window (waiting 240s) <<<
 ```
 
-Thanks to the shared profile, that one tick also covers the links after it.
+Thanks to the shared profile, that one tick also covers the links after it. That hand-over
+needs the window on screen: with Chrome hidden there is nobody to ask, so the extractor stops
+after the 45 s, as it does headless, and prints how to show Chrome instead.
 
 ---
 

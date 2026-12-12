@@ -553,6 +553,24 @@ DN_OVERLAY_JS = """() => {
 
 DN_HEADLESS = False       # updated by dn_launch_kwargs(); read by the captcha step
 
+# Hidden by default. A hidden Chrome cannot be a headless one -- Turnstile hands
+# a headless build no token, see the module docstring -- so it is an ordinary
+# window parked outside every monitor. Measured with Chrome 159 on two monitors,
+# one of them at negative coordinates: the window stays off both, its page
+# reports `visible` for as long as it is open, with requestAnimationFrame at
+# 60/s and unthrottled timers, and new tabs and plain window.open() tabs open
+# inside it. The second flag drops the "Restore pages?" bubble Chrome shows after
+# a terminated run (shutdown_chrome() ends every run that way), which Chrome
+# would otherwise place on a monitor.
+# MOON_SHOW_CHROME=1, or "Show Chrome" in the GUI, launches the window the way it
+# always was, to watch a host's pages when a site change breaks the flow.
+SHOW_CHROME = os.environ.get("MOON_SHOW_CHROME", "0").strip().lower() not in (
+    "", "0", "no", "off", "false")
+HIDDEN_WINDOW_ARGS = (
+    "--window-position=-32000,-32000",
+    "--hide-crash-restore-bubble",
+)
+
 
 def dn_launch_kwargs(launch_args: list[str], headless: bool | None = None) -> dict:
     """Launch kwargs for a datanodes-capable browser.
@@ -573,6 +591,8 @@ def dn_launch_kwargs(launch_args: list[str], headless: bool | None = None) -> di
     args = [a for a in launch_args if a not in ("--disable-gpu", "--no-zygote")]
     if "--disable-blink-features=AutomationControlled" not in args:
         args.append("--disable-blink-features=AutomationControlled")
+    if not headless and not SHOW_CHROME:
+        args += [a for a in HIDDEN_WINDOW_ARGS if a not in args]
     return {"headless": headless, "args": args}
 
 
@@ -915,17 +935,21 @@ async def _dn_click_turnstile(page) -> str:
 async def dn_solve_turnstile(page, headless: bool) -> bool:
     """Get a Turnstile token: auto-click first, then leave it to the human.
 
-    Returns True once cf-turnstile-response is populated. On a headful window the
-    user can always tick the box themselves, so a failed auto-click degrades to a
-    prompt instead of a dead link. Bails immediately (does not burn the rest of
-    its budget) the moment the widget shows its own "Verification failed" state —
-    that is not a click problem, clicking it more will not help.
+    Returns True once cf-turnstile-response is populated. On a window the user
+    can see they can always tick the box themselves, so a failed auto-click
+    degrades to a prompt instead of a dead link. A window parked off-screen (see
+    SHOW_CHROME) has nobody to ask, like a headless one: it stops after the
+    auto-click budget and says how to show Chrome. Bails immediately (does not
+    burn the rest of its budget) the moment the widget shows its own
+    "Verification failed" state — that is not a click problem, clicking it more
+    will not help.
     """
     t0          = time.monotonic()
     attempts    = 0
     last_click  = 0.0
     prompted    = False
-    budget      = DN_CAPTCHA_AUTO_TIMEOUT + (0.0 if headless else DN_MANUAL_CAPTCHA_TIMEOUT)
+    nobody      = headless or not SHOW_CHROME
+    budget      = DN_CAPTCHA_AUTO_TIMEOUT + (0.0 if nobody else DN_MANUAL_CAPTCHA_TIMEOUT)
 
     while time.monotonic() - t0 < budget:
         if await _dn_eval(page, DN_TOKEN_JS, default=0):
@@ -949,12 +973,18 @@ async def dn_solve_turnstile(page, headless: bool) -> bool:
             if headless:
                 _d("turnstile unsolved and browser is headless — no human to ask")
                 return False
+            if not SHOW_CHROME:
+                break
             print("\n  >>> Tick the 'Verify you are human' checkbox in the browser "
                   f"window (waiting {int(DN_MANUAL_CAPTCHA_TIMEOUT)}s) <<<\n",
                   flush=True)
 
         await asyncio.sleep(0.6)
 
+    if not headless and not SHOW_CHROME:
+        print("\n  >>> Turnstile wants a manual tick, but Chrome is hidden: switch on "
+              "'Show Chrome' (MOON_SHOW_CHROME=1) and run the link again <<<\n",
+              flush=True)
     _d("turnstile never solved")
     return False
 
@@ -1403,6 +1433,41 @@ def _cdp_alive(port: int) -> str | None:
         return None
 
 
+def _no_translate_offers(profile: str) -> None:
+    """Switch translation offers off in the dedicated profile, for a hidden window.
+
+    The "Translate this page?" bubble is a window of its own, and Chrome places it
+    on the monitor nearest an off-screen window: an English page in an Italian
+    Chrome put it there within ten seconds. Neither --disable-features=Translate
+    nor --disable-translate stops it in Chrome 159; the profile preference does.
+    It is a preference, so it stays off for later runs with the window shown.
+    A Preferences file that will not parse is left for Chrome to deal with.
+    """
+    path = os.path.join(profile, "Default", "Preferences")
+    try:
+        with open(path, encoding="utf-8") as f:
+            prefs = json.load(f)
+    except FileNotFoundError:
+        prefs = {}
+    except (OSError, ValueError):
+        return
+    translate = prefs.get("translate", {}) if isinstance(prefs, dict) else None
+    if not isinstance(translate, dict) or translate.get("enabled") is False:
+        return
+    prefs["translate"] = {**translate, "enabled": False}
+    tmp = path + ".moon-tmp"
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(prefs, f)
+        os.replace(tmp, path)
+    except OSError:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass  # nothing was written, or it is already gone
+
+
 async def _spawn_chrome(exe: str, port: int, profile: str, headless: bool) -> bool:
     """Start Chrome with a debugging port and nothing that smells of automation."""
     global _CHROME_PROC
@@ -1420,6 +1485,9 @@ async def _spawn_chrome(exe: str, port: int, profile: str, headless: bool) -> bo
     ]
     if headless:
         args.insert(1, "--headless=new")
+    elif not SHOW_CHROME:
+        args[1:1] = HIDDEN_WINDOW_ARGS
+        _no_translate_offers(profile)
     if sys.platform not in ("win32", "darwin"):
         args.insert(1, "--no-sandbox")
 
@@ -1581,7 +1649,7 @@ class BrowserGate:
     the top of _run(), before reading a single URL, so a batch of nothing but
     fuckingfast links still paid ~1.5 s of driver boot and put a Chrome window on
     screen - visible, because Turnstile hands no token to a headless build, so
-    datanodes needs headless=False and every launch is therefore seen.
+    datanodes needs headless=False (it is parked off-screen now, see SHOW_CHROME).
 
     get() is the only thing that launches, and only the datanodes branch calls
     it: no datanodes link, no browser. Concurrent first calls collapse onto one
@@ -1733,20 +1801,22 @@ async def acquire_lane(browser):
 
 def configure(*, lanes: int | None = None, chrome_path: str | None = None,
               api_key: str | None = None, captcha_wait: int | None = None,
-              headless: bool | None = None) -> dict:
+              headless: bool | None = None, show_chrome: bool | None = None) -> dict:
     """Apply UI-supplied settings at runtime, overriding the env-var defaults.
 
     Every knob here was previously read ONCE at import time, which meant the only
     way to change it was `setx` + restarting the process. The GUI calls this right
     before a run starts so what is on screen is what actually runs.
 
-    Lane count takes effect on the next pool creation. That is not a caveat in
-    practice: every run ends in shutdown_chrome(), which drops the pool, so the
-    value on screen is live for the run you just pressed START on.
+    Lane count takes effect on the next pool creation, and show_chrome on the
+    next Chrome launch. That is not a caveat in practice: every run ends in
+    shutdown_chrome(), which drops the pool and ends the process, so the value on
+    screen is live for the run you just pressed START on.
 
     Returns the effective settings, for logging.
     """
     global DN_LANES, CHROME_PATH, DN_API_KEY, DN_MANUAL_CAPTCHA_TIMEOUT, DN_HEADLESS
+    global SHOW_CHROME
 
     if lanes is not None:
         DN_LANES = _num(lanes, str(DN_LANES), lo=1, hi=8)
@@ -1759,6 +1829,8 @@ def configure(*, lanes: int | None = None, chrome_path: str | None = None,
                                          cast=float, lo=0)
     if headless is not None:
         DN_HEADLESS = bool(headless)
+    if show_chrome is not None:
+        SHOW_CHROME = bool(show_chrome)
 
     return {
         "lanes": DN_LANES,
@@ -1766,6 +1838,7 @@ def configure(*, lanes: int | None = None, chrome_path: str | None = None,
         "api_key": bool(DN_API_KEY),
         "captcha_wait": int(DN_MANUAL_CAPTCHA_TIMEOUT),
         "headless": DN_HEADLESS,
+        "show_chrome": SHOW_CHROME,
         "curl_cffi": HAVE_CURL_CFFI,
     }
 

@@ -143,7 +143,8 @@ Up to v15 every front-end called `open_browser()` **once per worker** at the top
 run, before looking at a single URL. Paste nothing but fuckingfast links — pure HTTP,
 ~0.25 s per link, no browser — and a Chrome window still opened, plus the Playwright
 driver (~1.5 s of boot). The window was necessarily visible: Turnstile issues no token to
-a headless Chrome, so datanodes runs with `headless=False` and every launch is seen.
+a headless Chrome, so datanodes runs with `headless=False` and every launch was seen. (It
+is parked off-screen now unless `Show Chrome` is on; see ENGINEERING_NOTES.md.)
 
 The decision now lives in one place, `moon_extract.BrowserGate`:
 

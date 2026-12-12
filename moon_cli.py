@@ -35,6 +35,7 @@ from moon_extract import (                       # noqa: E402
     HAVE_CURL_CFFI,
     DN_API_KEY,
     DN_LANES,
+    SHOW_CHROME,
     DATANODES_HOST,
     FUCKINGFAST_HOST,
     SUPPORTED_HOSTS,
@@ -308,7 +309,10 @@ async def run(urls: list[str], output_dir: str, n_workers: int,
     # fuckingfast-only batch never launches one.
     gate = BrowserGate(
         LAUNCH_ARGS,
-        on_open=lambda: print("  [chrome] datanodes link found - starting Chrome", flush=True))
+        on_open=lambda: print("  [chrome] datanodes link found - starting Chrome"
+                              + ("" if SHOW_CHROME else
+                                 " off-screen (MOON_SHOW_CHROME=1 to watch it)"),
+                              flush=True))
 
     try:
         worker_results = await asyncio.gather(
