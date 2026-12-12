@@ -13,6 +13,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.6] — 2026-12-12
+
+A fix release. Completed counted the downloads Stop interrupted, and Stop threw
+away up to 16 MiB of each one; 4.6 counts only the files that finished, and writes
+what has arrived so the next run resumes after it. Stop no longer waits out a
+download whose server went quiet, and a Chrome crash ends the extractions on it at
+once, where 4.5 polled the dead page for up to 7 minutes; the link's own retry
+runs it again on a fresh Chrome. The rest is the Start/Stop button, live while the
+run stopped, a Chrome left running behind the fallback to Chromium, and captcha
+hints the GUI never showed.
+
 ### Fixed
 - **Completed counted the downloads Stop interrupted.** Stop marks a download in
   flight "stopped" and keeps its `.tmp` for the next run, but the engine also counted
