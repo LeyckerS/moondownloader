@@ -1622,9 +1622,10 @@ class BrowserGate:
             if self._browser is None:
                 if self._on_open is not None:
                     self._on_open()
-                pw              = await _start_playwright()
+                # On the gate before Chrome is up: a Stop that cancels the launch
+                # still leaves aclose() the driver to stop and the Chrome to close.
+                pw = self._pw   = await _start_playwright()
                 browser, shared = await open_browser(pw, self._args, self._headless)
-                self._pw        = pw
                 self._browser   = browser
                 self._shared    = shared
             return self._browser
@@ -1636,11 +1637,12 @@ class BrowserGate:
             self._closed  = True
             self._browser = None
             self._pw      = None
-            if browser is not None:
-                if shared:
-                    await shutdown_chrome()      # lanes, CDP handle, the process
-                else:
-                    await close_browser(browser, False)
+            if browser is not None and not shared:
+                await close_browser(browser, False)
+            elif pw is not None:
+                # Also after a launch Stop cut short: open_browser() may have
+                # spawned the Chrome it never got to hand back.
+                await shutdown_chrome()      # lanes, CDP handle, the process
             if pw is not None:
                 try:
                     await pw.stop()
@@ -1718,11 +1720,15 @@ async def acquire_lane(browser):
                 pass  # best-effort close of one-shot fallback context
         return
 
-    await _lane_queue.get()
+    # The permit goes back to the pool it came from. shutdown_chrome() swaps the
+    # module's pool for None while pages are still open, and an extractor parked
+    # on the old pool wakes only for a permit returned to that pool.
+    pool = _lane_queue
+    await pool.get()
     try:
         yield _lanes[0]
     finally:
-        _lane_queue.put_nowait(0)
+        pool.put_nowait(0)
 
 
 def configure(*, lanes: int | None = None, chrome_path: str | None = None,

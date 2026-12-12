@@ -13,6 +13,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- **Stop could stay on "Closing…" for good while datanodes links were extracting.**
+  With more extractors than datanodes pages (32 on 8, say), the extractors without a
+  page wait for one in `acquire_lane()`. Stop closed Chrome under them, and
+  `shutdown_chrome()` swapped the page pool for `None`: the extractions holding a page
+  handed their permits to `None` (`'NoneType' object has no attribute 'put_nowait'`
+  in the log), and the ones waiting stayed on the old pool forever, their rows reading
+  "extracting". The run never ended, and Start answered "already running" until the app
+  was closed. Even with no extractor waiting, Stop sat out every open page, because a
+  page Stop has closed reads as one that is not ready yet to the step-1, Turnstile and
+  step-2 loops, which poll on until their budgets (30 s to 7 minutes) run out, and then
+  it counted those links as failed. Stop now cancels every extraction, on a page or
+  waiting for one, and the wait before a retry. A permit goes back to the pool it came
+  from, a download still queued behind the stream limit no longer starts after Stop,
+  and a Chrome launch Stop cuts short is closed too. An interrupted link reads
+  "stopped", is not counted as failed or written to `failed_links.txt`, and is
+  extracted again by the next run; an interrupted download still resumes from its
+  `.tmp`. On a 40-link datanodes run with 32 extractors, 48 streams and 8 pages, the
+  run was still stopping a minute after Stop; it now ends within 0.2 s, with every
+  Chrome process closed. `tests/test_stop_extraction.py` covers each case with Chrome
+  stubbed.
+
 ## [4.4] — 2026-12-12
 
 A fix release. A bare `datanodes.to/{code}` link saved its file under the code,

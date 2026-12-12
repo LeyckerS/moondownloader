@@ -103,6 +103,10 @@ class _ByteSamples(collections.deque):
         self.total = 0
 
 
+class _Stopped(Exception):
+    """An extraction, or the wait before its retry, that Stop cancelled."""
+
+
 class Engine:
 
     def __init__(self):
@@ -160,6 +164,9 @@ class Engine:
         self._loop   = None
         self._gate   = None
         self._active_kill_events = set()
+        # Extraction tasks, and the waits before their retries, that stop()
+        # cancels. Only the engine loop touches it.
+        self._stoppable: set[asyncio.Task] = set()
 
         self.proxy_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "proxies.txt")
         self._proxy_mtime = 0.0
@@ -247,12 +254,40 @@ class Engine:
             self._log_ring.append((str(msg), tag))
             self._log_total += 1
 
+    async def _until_stopped(self, coro):
+        """Await coro as a task that stop() cancels, and raise _Stopped when it does.
+
+        Stop cannot wait for an extraction to give up on its own. A datanodes page
+        sits in a countdown or a captcha wait for minutes, the polling loops read
+        a page Stop closed as one that is not ready yet, and an extractor queued
+        for a free page has nothing to give up on at all. No await comes between
+        reading the flag and joining _stoppable, so none starts after _halt().
+        """
+        task = asyncio.ensure_future(coro)
+        if self._get("_stop_flag"):
+            task.cancel()
+        self._stoppable.add(task)
+        try:
+            return await task
+        except asyncio.CancelledError:
+            if not self._get("_stop_flag"):
+                raise
+            raise _Stopped from None
+        finally:
+            self._stoppable.discard(task)
+
     async def _do_dl(self, proxy_url, cookies, filename, orig_url, rec,
                      kill_counts, dl_sem, dest_folder, telem, mark_done_fn,
                      failed_urls, q, fatal_control):
         async with dl_sem:
             if fatal_control.is_set():
                 rec.status = "aborted"
+                return
+            if self._get("_stop_flag"):
+                # Queued behind the stream limit when Stop came, or extracted just
+                # as it did: its kill event would join after _halt() set them all,
+                # and the file would download to the end.
+                rec.status = "stopped"
                 return
             self._inc("_dls")
             try:
@@ -340,12 +375,13 @@ class Engine:
 
                 success = False
                 unsupported = False
+                stopped = False
                 try:
                     parsed = urlparse(url)
                     if FUCKINGFAST_HOST in parsed.netloc:
                         # get_browser is passed, not called: fuckingfast only
                         # reaches for a window if /go refuses it.
-                        link = await extract_fuckingfast(url, get_browser)
+                        link = await self._until_stopped(extract_fuckingfast(url, get_browser))
                         rec.extract_s = time.monotonic()-t_start
                         if fatal_control.is_set():
                             rec.status = "aborted"
@@ -374,7 +410,9 @@ class Engine:
                         # extract_datanodes() re-validates the shared Chrome
                         # (respawning it if it died) and checks out one window from
                         # the persistent lane pool internally.
-                        proxy_url, cookies, dn_name = await extract_datanodes(await get_browser(), url)
+                        browser = await self._until_stopped(get_browser())
+                        proxy_url, cookies, dn_name = await self._until_stopped(
+                            extract_datanodes(browser, url))
                         rec.extract_s = time.monotonic()-t_start
                         if fatal_control.is_set():
                             rec.status = "aborted"
@@ -411,6 +449,8 @@ class Engine:
                             "fail",
                         )
                         unsupported = True
+                except _Stopped:
+                    stopped = True
                 except Exception as e:
                     # One URL's extraction/scheduling failed for any reason (network,
                     # parsing, Chrome/CDP); the worker loop must keep serving the queue.
@@ -422,11 +462,23 @@ class Engine:
                     q.task_done()
                     break
 
+                if stopped or (not success and not unsupported and self._get("_stop_flag")):
+                    # Neither extracted nor failed, so it stays out of failed_links.txt:
+                    # a page Stop closed under an extraction says nothing of the link.
+                    rec.status = "stopped"
+                    q.task_done()
+                    break
+
                 if (not success and not unsupported and not is_re and attempt < max_retries
                         and not self._get("_stop_flag") and not fatal_control.is_set()):
                     backoff = min(2**(attempt-1), 6)
                     self.log(f"    ↻  retry in {backoff}s", "warn")
-                    await asyncio.sleep(backoff)
+                    try:
+                        await self._until_stopped(asyncio.sleep(backoff))
+                    except _Stopped:
+                        rec.status = "stopped"
+                        q.task_done()
+                        break
                     if fatal_control.is_set():
                         rec.status = "aborted"
                         q.task_done()
@@ -713,6 +765,7 @@ class Engine:
             self._tracked.clear()
             self._done_size_sum = 0; self._done_size_count = 0
             self._active_kill_events.clear()
+            self._stoppable.clear()
         with self._log_lock:
             self._log_ring.clear(); self._log_total = 0
 
@@ -756,23 +809,30 @@ class Engine:
                 self._loop = None
                 self._gate = None
 
+    def _halt(self):
+        """Stop's half on the engine loop: trip every download's kill event and
+        cancel every extraction, whether it holds a page or waits for one."""
+        with self._lock:
+            kill_events = list(self._active_kill_events)
+        for kill_evt in kill_events:
+            kill_evt.set()
+        for task in list(self._stoppable):
+            task.cancel()
+
     def stop(self, timeout: float = 1.5) -> dict:
         running = self._get("_running")
-        kill_events = []
         if running:
             with self._lock:
                 self._stop_flag = True
                 self._state = "stopping"
-                kill_events = list(self._active_kill_events)
-            self.log("⏹  stop requested — stopping downloads in flight...", "warn")
+            self.log("⏹  stop requested — stopping extractions and downloads in flight...", "warn")
 
         with self._lock:
             loop, gate, thread = self._loop, self._gate, self._thread
         deadline = time.monotonic() + max(0.0, timeout)
 
         if running and loop is not None and loop.is_running():
-            for kill_evt in kill_events:
-                loop.call_soon_threadsafe(kill_evt.set)
+            loop.call_soon_threadsafe(self._halt)
 
         if running and loop is not None and gate is not None and loop.is_running():
             try:
