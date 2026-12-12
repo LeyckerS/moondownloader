@@ -754,7 +754,10 @@ svg { fill: none; stroke: currentColor; stroke-width: 1.35; stroke-linecap: roun
   box-shadow: 0 0 10px -1px var(--c);
 }
 
-.ring { width: 1.6rem; height: 1.6rem; flex: none; }
+/* An inline <svg> clips to its own box (overflow: hidden in the UA stylesheet),
+   which cut the ring-fg glow off at the box's edges into a square patch behind
+   the ring (#64). Letting it overflow keeps the glow and loses the square. */
+.ring { width: 1.6rem; height: 1.6rem; flex: none; overflow: visible; }
 .ring circle { fill: none; stroke-width: 2.4; vector-effect: non-scaling-stroke; }
 .ring .ring-bg { stroke: color-mix(in srgb, var(--c) 22%, transparent); }
 .ring .ring-fg {
@@ -763,9 +766,7 @@ svg { fill: none; stroke: currentColor; stroke-width: 1.35; stroke-linecap: roun
   transform: rotate(-90deg);
   transform-origin: 50% 50%;
   stroke-dasharray: 0 100;
-  /* WebView2 can render a square backdrop behind SVG drop-shadow filters on
-     the ring. The glow is purely decorative, so keep the visible ring and drop
-     the filter instead of shipping a fake patch behind each transfer. */
+  filter: drop-shadow(0 0 4px color-mix(in srgb, var(--c) 80%, transparent));
   transition: stroke-dasharray .3s linear;
 }
 .ring .ring-tick,
