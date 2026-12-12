@@ -2,7 +2,7 @@
 
 # 🌙 Moon Downloader
 
-### **V4.4**
+### **V4.5**
 
 **Bulk file downloader** — real-Chrome extraction for datanodes.to, pure-HTTP extraction for fuckingfast.co, aiohttp streaming, and a GUI that runs on Edge WebView2.
 
@@ -97,7 +97,23 @@ files done, 0 failed, no browser window opened. Method and instrumentation in
 
 ---
 
-## 🌗 What V4.4 is
+## 🌗 What V4.5 is
+
+**Chrome stays off your desktop.** A datanodes run, or a fuckingfast link whose `/go` asks for a
+captcha, used to put Chrome's window on screen for the whole run. Chrome cannot go headless —
+Turnstile gives a headless Chrome no token — so 4.5 parks the window outside every monitor, where its
+pages run as they do on screen. **Show Chrome** in the datanodes panel, or `MOON_SHOW_CHROME=1` for the
+CLI, puts it back on screen to watch a host's pages when a site change breaks the flow, or to tick a
+captcha by hand. **Stop ends the run while datanodes links are extracting.** With more extractors than
+pages, Stop could sit on "Closing…" for good; it now cancels every extraction, on a page or waiting for
+one, closes Chrome and ends the run within a second, and an interrupted link is extracted again by the
+next run instead of counting as failed. The rest is a unit fix from an outside contributor: the
+Downloaded card and the run summary showed GiB under a GB label, and now agree with the phase line and
+the CLI. Full detail and credits in [CHANGELOG.md](CHANGELOG.md).
+
+---
+
+## 🌘 What V4.4 was
 
 **A datanodes link with only its code saves the file under its real name.** A share link can be the
 bare `datanodes.to/{code}`, and on 4.3 its file was saved under that code, with no name and no
@@ -105,7 +121,7 @@ extension — the file URL datanodes hands over is a token URL now and names not
 from the download page itself, and the download folder records the name each such link got in
 `.moondownloader-names.json`, so a restart resumes every file under the name it started with and
 never under another link's. Measured on the live site: the 13 MB test file lands under its real name,
-at the same size and SHA-256. The rest is accounting, most of it from outside contributors: an ETA
+at the same size and SHA-256. The rest was accounting, most of it from outside contributors: an ETA
 that counts every byte left instead of stopping at two hours, a resumed download that read 100% from
 its first chunk, a GB counter that stalled near 13 GB on long runs, a headline speed in MiB/s beside
 per-file rates in MB/s, a failed re-extraction after a stall kill that left both front-ends waiting
@@ -444,7 +460,7 @@ python render_gui.py out/           # renders at 2554x1400 and 1440x900 + overfl
 python moon_engine.py          # headless engine: prints a snapshot and exits
 ```
 
-275 tests, and they need no browser, no display and no Playwright install: Chrome and the network are
+313 tests, and they need no browser, no display and no Playwright install: Chrome and the network are
 stubbed at the `moon_extract` boundary, so the suite runs anywhere. CI byte-compiles every tracked
 Python file on **3.10 through 3.14**, runs `ruff` against a pinned version, checks that every runtime
 dependency carries an upper bound, and runs the suite — on every push and every pull request

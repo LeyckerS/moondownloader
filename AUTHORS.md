@@ -45,6 +45,7 @@ first contribution:
 | [@shaktimaan00](https://github.com/shaktimaan00) | made the engine's aggregate speed decimal MB/s like the per-file rates beside it, and guarded the convention with a test that fails if a MiB divisor returns (#84, #206) |
 | [@ashishbot120](https://github.com/ashishbot120) | made a link whose re-extraction fails after a stall kill count as a failure in both front-ends, so neither waits forever for it (#178, #184) |
 | [@kmassoud05](https://github.com/kmassoud05) | traced the square behind the progress rings to the rings' glow filter, the lead that found the clipped SVG box (#64, #186) |
+| [@jay23606](https://github.com/jay23606) | made the GUI's Downloaded card and run summary count decimal GB like its phase line and the CLI, with a test that fails if a GiB divisor comes back (#173, #216) |
 
 Dependabot handles the dependency and action bumps.
 
