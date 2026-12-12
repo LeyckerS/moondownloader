@@ -207,8 +207,9 @@ def test_snapshot_eta_counts_a_size_already_passed_as_unknown():
     """A resumed download whose HTTP 206 had no Content-Length must not cancel out the
     bytes other files still have to fetch.
 
-    `download_file()` sizes a file as Content-Length plus the resume offset, so this
-    one, resumed at 100 MB, records file_bytes = 100 MB while done_bytes grows past it.
+    `download_file()` sized a file as Content-Length plus the resume offset, so this
+    one, resumed at 100 MB, recorded file_bytes = 100 MB while done_bytes grew past it.
+    It reads Content-Range now, but headers that under-report a size still look like this.
     At 150 MB done, file_bytes - done_bytes is -50 MB: it cancelled the other file's
     50 MB and the ETA read 0. Counted as unknown it adds the average known size instead,
     the other file's 100 MB: 150 MB at 2 MB/s, 75 s.
