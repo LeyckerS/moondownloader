@@ -13,6 +13,67 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- **Completed counted the downloads Stop interrupted.** Stop marks a download in
+  flight "stopped" and keeps its `.tmp` for the next run, but the engine also counted
+  it as done: with 33 downloads in flight and none finished, the GUI read "Completed
+  33/76" next to "0 ok", and its "files remaining" fell by the same 33. Completed now
+  counts the files that finished, saved or failed, and a download Stop interrupted
+  stays among the files remaining. On a real datanodes download stopped at 4.3 MB of
+  13 MB, the GUI reads Completed 0/1, 1 file remaining. `tests/test_stop_accounting.py`.
+- **The Start/Stop button stayed live while the run was stopping.** A click on
+  "Closing…", or Ctrl+Enter, fell through to start(): the GUI showed an "already
+  running" toast and went to idle until the next snapshot. The button is disabled
+  while the run stops, a click that still gets through returns before start(), and a
+  snapshot the engine answered before it saw Stop no longer turns "Closing…" back
+  into "Stop". A stop request that fails puts the button back to Stop, with the
+  error. `tests/test_gui_stop_button.py`.
+- **After a Chrome crash, every extraction sat out its whole budget.** A crash, or
+  Chrome closed by hand mid-run, closes every page, and `_dn_eval()` read a closed page
+  as one not ready yet: the step-1 gate, Turnstile and step-2 loops polled it until
+  their budgets ran out, up to 7 minutes, before the link's retry. Playwright reports
+  the page gone within 0.06 s of chrome.exe dying ("has been closed"), and a crashed
+  tab fails every call with "Target crashed"; either now ends the extraction at once,
+  with "Chrome closed or crashed under the extraction" in the log, and the link's own
+  retry runs it again on a fresh Chrome. That retry has to find the fresh Chrome:
+  BrowserGate hands every extractor the handle it got first, and
+  `ensure_live_browser()` respawned Chrome only for the current one, so an extractor
+  that retried while another was respawning Chrome got the dead handle back and
+  failed again, and a second crash in one run was never respawned. The fuckingfast
+  browser step did not respawn Chrome at all. On a real datanodes link, with Chrome
+  killed during the Turnstile step, 4.5 noticed after 44 s and the fix within 1.8 s,
+  and the retry finished the download on a new Chrome. `tests/test_chrome_crash.py`.
+- **Stop waited out a download whose server had gone quiet.** The kill event Stop
+  sets was read only as a chunk arrived, so a download connected to a server that
+  sent nothing held Stop for aiohttp's read timeout, 90 s (120 s through a proxy),
+  and the timeout then sent a fresh request without looking at the event. Stop now
+  closes the response under a read that waits for data, cancels a request still
+  waiting for its headers, cuts the pause before a retry short, and sends no request
+  after it. Against a local server that goes quiet, mid-file or before its headers,
+  4.5 sent a second request 90.8 s after Stop in both cases, and the one that never
+  answered still held the download 100 s after Stop; the fix ends both within one
+  clock tick, with no second request. `tests/test_stop_download.py`.
+- **Stop threw away up to 16 MiB of each download it interrupted.** A download
+  reaches the disk in 16 MiB batches (`WRITE_BUF`), and the kill raised before writing
+  the batch in hand, so a file under 16 MiB restarted from zero: a real 13 MB
+  download stopped mid-transfer on 4.5 left an empty `.tmp`. What has arrived is
+  written first now, on Stop and on a stall kill alike. On a real 13,025,749-byte
+  datanodes upload stopped after 4,275,665 bytes, the `.tmp` held all 4,275,665, the
+  next run fetched the other 8,750,084, and the file's SHA-256 matched.
+  `tests/test_stop_download.py`.
+- **A Chrome that open_browser() gave up on was left running.** When the Chrome it
+  started never answered on its debugging port, or the CDP attach failed,
+  `open_browser()` fell back to Playwright's Chromium and left that Chrome running. The
+  run's teardown closes only the Chromium it was handed, so the spawned Chrome
+  outlived the run and kept the dedicated profile locked. It is closed before the
+  fallback now. `tests/test_chrome_fallback.py`.
+- **The GUI never showed what the captcha step asked of the person.** With Chrome
+  hidden, a Turnstile that will not clear itself ends with a hint to switch on Show
+  Chrome and run the link again; with Chrome shown, the extractor asks for a tick.
+  Both went to the console only, which the GUI does not show, so a GUI user saw the
+  link fail with nothing to say why. Both reach the LOG panel now, and the CLI prints
+  them as before. `tests/test_captcha_notices.py`.
+
 ## [4.5] — 2026-12-12
 
 A feature release. Chrome put its window on the desktop for every datanodes run;

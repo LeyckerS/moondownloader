@@ -927,6 +927,8 @@ svg { fill: none; stroke: currentColor; stroke-width: 1.35; stroke-linecap: roun
 .primary .ico-stop { display: none; }
 .primary:hover  { box-shadow: 0 18px 40px -14px rgba(79, 227, 208, 1), inset 0 1px 0 rgba(255, 255, 255, 0.5); }
 .primary:active { transform: translateY(1px); }
+.primary:disabled { cursor: progress; }
+.primary:disabled:active { transform: none; }
 
 .primary[data-state="running"],
 .primary[data-state="stopping"] {

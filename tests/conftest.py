@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import pathlib
 import sys
+import types
 
 import pytest
 
@@ -70,3 +71,26 @@ def browser_calls(monkeypatch):
         monkeypatch.setattr(host, "download_file", fake_download)
 
     return calls
+
+
+@pytest.fixture
+def playwright_error(monkeypatch):
+    """Playwright's Error class, for tests that drive moon_extract's page code.
+
+    moon_extract imports Playwright's error classes inside the functions under
+    test, and the no-chrome CI job installs no Playwright, so a stand-in module
+    takes its place there. Where Playwright is installed, the real classes are used.
+    """
+    try:
+        from playwright.async_api import Error
+    except ImportError:
+        api = types.ModuleType("playwright.async_api")
+        api.Error = type("Error", (Exception,), {})
+        api.TimeoutError = type("TimeoutError", (api.Error,), {})
+        package = types.ModuleType("playwright")
+        package.__path__ = []
+        package.async_api = api
+        monkeypatch.setitem(sys.modules, "playwright", package)
+        monkeypatch.setitem(sys.modules, "playwright.async_api", api)
+        Error = api.Error
+    return Error
