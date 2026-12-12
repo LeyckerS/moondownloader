@@ -138,6 +138,23 @@ def test_snapshot_eta_ignores_terminal_states(status):
     assert e.snapshot()["metrics"]["eta_s"] == 25.0
 
 
+def test_snapshot_eta_counts_files_not_picked_up_yet():
+    """The ETA covers every file still to come, not only the ones a worker holds.
+
+    A record enters `_tracked` when a worker picks its link up, not when it is queued.
+    100 files of 100 MB, ten picked up, none finished, at 2 MB/s: 10,000 MB left, so
+    5000 s. Counting only the ten in flight gives 500 s, an estimate that would then
+    climb all through the run.
+    """
+    e = _engine_at_2_mbs()
+    for i in range(10):
+        e._tracked[f"f{i}"] = FileRecord(url=f"f{i}", filename=f"f{i}.bin",
+                                         status="downloading", file_bytes=100 * MB)
+    e._dl_total = 100
+
+    assert e.snapshot()["metrics"]["eta_s"] == 5000.0
+
+
 def test_no_mib_divisor_is_left_in_the_engine():
     """Guard the convention, so a second unit cannot creep back in unnoticed.
 
