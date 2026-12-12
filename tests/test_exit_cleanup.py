@@ -17,7 +17,7 @@ def test_engine_stop_closes_browser_before_returning(browser_calls, monkeypatch,
             await asyncio.sleep(0.01)
         if browser_calls["shutdown_chrome"]:
             raise RuntimeError("browser closed")
-        return url + "?fake", ""
+        return url + "?fake", "", None
 
     monkeypatch.setattr(moon_engine, "extract_datanodes", blocked_extract)
     engine = moon_engine.Engine()

@@ -19,7 +19,7 @@ from typing import Callable
 
 import aiohttp
 
-from moon_extract import referer_for
+from moon_extract import dn_link_names_file, referer_for
 import moon_extract as _moon_extract
 
 VERSION = "v4.3"
@@ -235,15 +235,20 @@ class Telemetry:
         self._reserved_filenames: set[str] = set()
         self._lock = threading.Lock()
 
+    def _reserve(self, filename: str) -> str:
+        """Reserve filename, or "stem (N).ext" at the first free N. Call under _lock."""
+        stem, ext = os.path.splitext(filename)
+        index = 2
+        while filename.casefold() in self._reserved_filenames:
+            filename = f"{stem} ({index}){ext}"
+            index += 1
+        self._reserved_filenames.add(filename.casefold())
+        return filename
+
     def reg(self, url: str, filename: str) -> FileRecord:
         with self._lock:
             original = filename
-            stem, ext = os.path.splitext(filename)
-            index = 2
-            while filename.casefold() in self._reserved_filenames:
-                filename = f"{stem} ({index}){ext}"
-                index += 1
-            self._reserved_filenames.add(filename.casefold())
+            filename = self._reserve(filename)
 
             rec = FileRecord(url=url, filename=filename, queued_at=time.monotonic())
             if filename != original:
@@ -252,6 +257,20 @@ class Telemetry:
                 )
             self.files[url] = rec
         return rec
+
+    def rename(self, rec: FileRecord, filename: str) -> str:
+        """Give a registered file another name, kept unique the way reg() keeps it.
+
+        The record's old name is released first, so renaming a file to the name
+        it already has changes nothing. Returns the name the file now has.
+        """
+        with self._lock:
+            self._reserved_filenames.discard(rec.filename.casefold())
+            named = self._reserve(filename)
+            if named != filename:
+                rec.notes.append(f'filename collision: "{filename}" renamed to "{named}"')
+            rec.filename = named
+        return named
 
     def snap(self, *args):
         if len(args) == 5:
@@ -443,6 +462,21 @@ class Telemetry:
                 "concurrency": self.snapshots,
             }, f, indent=2)
         return lp, jp
+
+
+def adopt_extracted_name(telem: Telemetry, rec: FileRecord, url: str,
+                         file_name: str | None) -> str:
+    """Name a file whose link carries only its code the way extraction found it named.
+
+    Both front-ends name a file from its link when they queue it, and a bare
+    `datanodes.to/{code}` gives only the code. Once extraction has said what the
+    file is called, the record takes that name, kept unique through telem. A link
+    with the name in it keeps its name, and so does a file a stall kill sent back
+    for re-extraction, so its partial .tmp is resumed. Returns the record's name.
+    """
+    if file_name and not rec.stall_kills and not dn_link_names_file(url):
+        telem.rename(rec, _sanitize_filename(file_name))
+    return rec.filename
 
 
 class _StallKill(Exception):

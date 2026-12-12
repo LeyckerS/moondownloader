@@ -79,6 +79,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   by 1e6 now, and so does the ETA that reads it back. A test walks the engine's
   syntax tree, so a MiB divisor cannot creep back. With #194 this closes #84.
   Thanks to [@shaktimaan00](https://github.com/shaktimaan00) (#84, #206).
+- **A datanodes link without a file name saved the file under its code.** Both
+  front-ends name a file from its link when they queue it, and a link can be the bare
+  `datanodes.to/{code}`, so the file was saved under that code, with no name and no
+  extension. The file URL no longer carries the name either: datanodes now hands the
+  file over at a token URL. The page does carry it. Extraction reads the name from the
+  step-1 form's `fname`, or from the step-2 heading, and a link with only its code
+  takes it, kept unique like any other name. The page also holds a bare `fname` input
+  outside every form that reads "Download", so only the form's own field counts. A
+  link with the name in it keeps its name, and a file sent back for re-extraction
+  after a stall kill keeps the name its partial `.tmp` has. Measured on the live site:
+  the 13 MB test file now lands under its real name, at the same size and SHA-256 as
+  before. `tests/test_datanodes_file_names.py` covers the link shapes, the name on
+  both steps and both front-ends.
 
 ### Security
 - **The CI workflows ask for a read-only token.** `lint.yml`, `web-syntax-check.yml`
