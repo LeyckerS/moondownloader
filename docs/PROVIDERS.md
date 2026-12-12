@@ -73,7 +73,9 @@ and the CLI (`moon_cli.py`).
   `/{code}` link takes the name the page gives the file: the step-1 form's `fname`,
   or the title of the step-2 heading. The bare `fname` input outside every form reads
   "Download" and is never read. The file URL cannot help: it is a token URL with no
-  name in it.
+  name in it. The download folder records the name each bare link got in
+  `.moondownloader-names.json`, so a restart resumes every file under the name it
+  started with, and a new name never takes one a file in the folder already has.
 - **Premium API key:** set it in the GUI (or `MOON_DN_API_KEY`) and extraction becomes
   a single JSON GET — no browser, no captcha. Free keys get 403 and fall back to Chrome.
 - **Lane pinning:** the CDN pins a session to a lane. A slow lane stays slow;

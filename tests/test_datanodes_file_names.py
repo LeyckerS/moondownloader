@@ -11,9 +11,11 @@ holds a bare `fname` input outside every form that reads "Download", which is
 why only a form's own field is read.
 
 `extract_datanodes()` now returns that name. A link with only its code takes
-it, kept unique like any other name. A link with a name in it keeps its name,
-and so does a file a stall kill sent back for re-extraction, whose partial
-`.tmp` carries the name it already had.
+it, kept unique like any other name, and a link with a name in it keeps its
+name. download_file() resumes a `.tmp` and skips a finished file by its path
+alone, so the folder records the name a code-only link got: the link gets it on
+every run, re-extraction after a stall kill included, and no other link takes it
+or any file the folder already holds.
 """
 from __future__ import annotations
 
@@ -28,7 +30,7 @@ import pytest
 import moon_cli
 import moon_engine
 import moon_extract
-from moon_download import FileRecord, Telemetry, adopt_extracted_name
+from moon_download import NAMES_FILE, FileRecord, Telemetry, adopt_extracted_name
 
 FIXTURES = pathlib.Path(__file__).resolve().parent / "fixtures" / "datanodes"
 
@@ -114,34 +116,114 @@ def test_a_url_without_a_last_segment_names_nothing(url):
 # --- renaming a queued file -------------------------------------------------
 
 
-def test_rename_releases_the_old_name_and_keeps_names_unique():
+def test_adopt_releases_the_code_and_keeps_names_unique():
     telem = Telemetry({"total_links": 3})
     first = telem.reg(CODE_ONLY, "abcd1234efgh")
     second = telem.reg(TRAILING_SLASH, "cdef3456ghij")
 
-    assert telem.rename(first, "example.part01.rar") == "example.part01.rar"
+    assert telem.adopt(first, "abcd1234efgh", "example.part01.rar") == "example.part01.rar"
     assert first.filename == "example.part01.rar"
-    assert telem.rename(second, "Example.part01.rar") == "Example.part01 (2).rar"
+    assert telem.adopt(second, "cdef3456ghij", "Example.part01.rar") == "Example.part01 (2).rar"
     assert second.notes == [
         'filename collision: "Example.part01.rar" renamed to "Example.part01 (2).rar"'
     ]
-    # The code is free again, and a second rename to the same name changes nothing.
+    # The code is free again, and a link keeps the name it got.
     assert telem.reg("https://datanodes.to/abcd1234efgh/", "abcd1234efgh").filename == "abcd1234efgh"
-    assert telem.rename(first, "example.part01.rar") == "example.part01.rar"
+    assert telem.adopt(first, "abcd1234efgh", "renamed.part01.rar") == "example.part01.rar"
 
 
 def test_only_a_code_only_link_takes_the_extracted_name():
-    telem = Telemetry({"total_links": 4})
+    telem = Telemetry({"total_links": 3})
     code_only = telem.reg(CODE_ONLY, "abcd1234efgh")
     named = telem.reg(NAMED, "given.part02.rar")
     nameless = telem.reg(NAMELESS, "defg4567hijk")
-    resumed = telem.reg(TRAILING_SLASH, "cdef3456ghij")
-    resumed.stall_kills = 1
 
     assert adopt_extracted_name(telem, code_only, CODE_ONLY, 'bad:"name".rar') == "bad__name_.rar"
     assert adopt_extracted_name(telem, named, NAMED, "other.part02.rar") == "given.part02.rar"
     assert adopt_extracted_name(telem, nameless, NAMELESS, None) == "defg4567hijk"
-    assert adopt_extracted_name(telem, resumed, TRAILING_SLASH, "late.rar") == "cdef3456ghij"
+
+
+# --- the folder keeps the names ----------------------------------------------
+# Files a link might be confused with: one queued under a name in its link, and
+# whatever an earlier run left in the folder.
+
+OTHER_NAMED = "https://datanodes.to/ghij7890klmn/archive.rar"
+
+
+def _recorded(folder):
+    return json.loads((folder / NAMES_FILE).read_text(encoding="utf-8"))
+
+
+def test_the_name_is_recorded_in_the_folder_before_the_download(tmp_path):
+    telem = Telemetry({}, folder=str(tmp_path))
+    rec = telem.reg(CODE_ONLY, "abcd1234efgh")
+
+    assert adopt_extracted_name(telem, rec, CODE_ONLY, "archive.rar") == "archive.rar"
+    assert _recorded(tmp_path) == {"abcd1234efgh": "archive.rar"}
+
+
+def test_a_link_gets_its_recorded_name_and_no_other_link_takes_it(tmp_path):
+    (tmp_path / NAMES_FILE).write_text(json.dumps({"abcd1234efgh": "archive.rar"}), encoding="utf-8")
+    (tmp_path / "archive.rar.tmp").write_bytes(b"partial")
+    telem = Telemetry({}, folder=str(tmp_path))
+    named = telem.reg(OTHER_NAMED, "archive.rar")
+    other = telem.reg(NAMELESS, "defg4567hijk")
+    rec = telem.reg(CODE_ONLY, "abcd1234efgh")
+
+    assert named.filename == "archive (2).rar"
+    assert adopt_extracted_name(telem, other, NAMELESS, "archive.rar") == "archive (3).rar"
+    assert adopt_extracted_name(telem, rec, CODE_ONLY, "renamed.rar") == "archive.rar"
+    assert _recorded(tmp_path) == {"abcd1234efgh": "archive.rar", "defg4567hijk": "archive (3).rar"}
+
+
+def test_a_named_link_to_the_same_file_may_use_its_recorded_name(tmp_path):
+    (tmp_path / NAMES_FILE).write_text(json.dumps({"abcd1234efgh": "archive.rar"}), encoding="utf-8")
+    (tmp_path / "archive.rar").write_bytes(b"the file, saved from its bare link")
+    telem = Telemetry({}, folder=str(tmp_path))
+
+    assert telem.reg("https://datanodes.to/abcd1234efgh/archive.rar", "archive.rar").filename == "archive.rar"
+
+
+def test_a_file_already_in_the_folder_is_never_taken_over(tmp_path):
+    (tmp_path / "archive.rar").write_bytes(b"another link's file")
+    (tmp_path / "archive (2).rar.tmp").write_bytes(b"another link's partial")
+    telem = Telemetry({}, folder=str(tmp_path))
+    rec = telem.reg(CODE_ONLY, "abcd1234efgh")
+
+    assert adopt_extracted_name(telem, rec, CODE_ONLY, "archive.rar") == "archive (3).rar"
+
+
+def test_a_download_saved_under_its_code_keeps_it(tmp_path):
+    (tmp_path / "abcd1234efgh.tmp").write_bytes(b"partial, named as 4.3 named it")
+    telem = Telemetry({}, folder=str(tmp_path))
+    rec = telem.reg(CODE_ONLY, "abcd1234efgh")
+
+    assert adopt_extracted_name(telem, rec, CODE_ONLY, "archive.rar") == "abcd1234efgh"
+    assert not (tmp_path / NAMES_FILE).exists()
+
+
+def test_a_name_whose_file_is_gone_is_free_again(tmp_path):
+    (tmp_path / NAMES_FILE).write_text(json.dumps({"abcd1234efgh": "archive.rar"}), encoding="utf-8")
+    telem = Telemetry({}, folder=str(tmp_path))
+
+    assert telem.reg(OTHER_NAMED, "archive.rar").filename == "archive.rar"
+    # Forgotten on disk at once, so the file the named link saves there is not
+    # taken for the old link's on a later run.
+    assert _recorded(tmp_path) == {}
+    (tmp_path / "archive.rar").write_bytes(b"the named link's file")
+    later = Telemetry({}, folder=str(tmp_path))
+    rec = later.reg(CODE_ONLY, "abcd1234efgh")
+    assert adopt_extracted_name(later, rec, CODE_ONLY, "archive.rar") == "archive (2).rar"
+
+
+def test_a_name_the_folder_cannot_record_is_not_given(tmp_path):
+    (tmp_path / NAMES_FILE).mkdir()
+    telem = Telemetry({}, folder=str(tmp_path))
+    rec = telem.reg(CODE_ONLY, "abcd1234efgh")
+
+    assert adopt_extracted_name(telem, rec, CODE_ONLY, "archive.rar") == "abcd1234efgh"
+    # The file still holds its code in this run.
+    assert telem.reg(NAMED, "abcd1234efgh").filename == "abcd1234efgh (2)"
 
 
 # --- both front-ends ----------------------------------------------------------
@@ -236,3 +318,63 @@ def test_a_re_extracted_file_keeps_the_name_its_tmp_has(browser_calls, monkeypat
 
     run([CODE_ONLY], tmp_path)
     assert saved == [(CODE_ONLY, "first.part01.rar"), (CODE_ONLY, "first.part01.rar")]
+
+
+# --- the same name on every run ---------------------------------------------
+# Two code-only links whose files have the same name. The one that finishes
+# extracting first gets the plain name, and download_file() resumes a .tmp by
+# its path alone. A restart that flips the order must not swap the names, or each
+# link appends its bytes to the other's partial file.
+
+SAME_NAME = {
+    "https://datanodes.to/efgh5678ijkl": "archive.rar",
+    "https://datanodes.to/fghi6789jklm": "archive.rar",
+}
+
+
+def _resuming_stubs(monkeypatch, tmp_path, host):
+    """Extraction names both SAME_NAME links alike; a download resumes dest's .tmp by path.
+
+    The link listed first in state["order"] finishes extracting first. A download
+    appends its own link to the .tmp, the way download_file() appends a resumed
+    206, then stops as an interrupted run does, or saves the file once
+    state["finish"] is set.
+    """
+    state = {"order": list(SAME_NAME), "finish": False}
+
+    async def fake_extract(browser, url):
+        await asyncio.sleep(0.2 * state["order"].index(url))
+        return f"https://tunnel1.dlproxy.uk/download/{abs(hash(url))}", "", SAME_NAME[url]
+
+    async def fake_download(proxy_url, cookies, dest, rec, *a, **kw):
+        await asyncio.sleep(0)
+        with open(dest + ".tmp", "ab") as f:
+            f.write(rec.url.encode() + b"\n")
+        if not state["finish"]:
+            return False, "HTTP 503", 0
+        os.replace(dest + ".tmp", dest)
+        return True, "ok", 0
+
+    monkeypatch.setattr(host, "extract_datanodes", fake_extract)
+    monkeypatch.setattr(host, "download_file", fake_download)
+    monkeypatch.setattr(host, "__file__", str(tmp_path / pathlib.Path(host.__file__).name))
+    monkeypatch.chdir(tmp_path)
+    return state
+
+
+@pytest.mark.parametrize("run", [_run_cli, _run_engine], ids=["cli", "engine"])
+def test_a_restart_that_flips_the_extraction_order_keeps_every_name(
+        browser_calls, monkeypatch, tmp_path, run):
+    host = moon_cli if run is _run_cli else moon_engine
+    state = _resuming_stubs(monkeypatch, tmp_path, host)
+    first, second = SAME_NAME
+
+    run([first, second], tmp_path)
+    state["order"], state["finish"] = [second, first], True
+    run([second, first], tmp_path)
+
+    saved = {p.name: p.read_text(encoding="utf-8") for p in (tmp_path / "out").glob("*.rar*")}
+    assert saved == {
+        "archive.rar": f"{first}\n{first}\n",
+        "archive (2).rar": f"{second}\n{second}\n",
+    }

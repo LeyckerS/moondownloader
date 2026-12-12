@@ -481,7 +481,7 @@ class Engine:
                "stall_win_guard_MB": STALL_MIN_BYTES_IN_WIN//(1<<20),
                "recv_chunk_MB": RECV_CHUNK//(1<<20), "write_buf_MB": WRITE_BUF//(1<<20),
                "socket_buf_KB": READ_BUFSZ//1024, "mode": mode, "total_links": len(urls)}
-        telem = Telemetry(cfg)
+        telem = Telemetry(cfg, folder=dest_folder if mode == "download" else None)
 
         for url in urls:
             p = urlparse(url)

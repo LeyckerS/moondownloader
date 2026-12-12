@@ -102,7 +102,7 @@ async def run(urls: list[str], output_dir: str, n_workers: int,
 
     cfg = {"browsers": n_workers, "dl_streams": max_dl, "retries": max_retries,
            "total_links": len(urls)}
-    telem = Telemetry(cfg, flavor="cli")
+    telem = Telemetry(cfg, flavor="cli", folder=output_dir)
 
     for url in urls:
         p = urlparse(url)

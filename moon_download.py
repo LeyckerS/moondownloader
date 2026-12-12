@@ -19,7 +19,7 @@ from typing import Callable
 
 import aiohttp
 
-from moon_extract import dn_link_names_file, referer_for
+from moon_extract import dn_file_code, dn_link_names_file, referer_for
 import moon_extract as _moon_extract
 
 VERSION = "v4.3"
@@ -223,8 +223,82 @@ class FileRecord:
     notes: list = field(default_factory=list)
 
 
+NAMES_FILE = ".moondownloader-names.json"
+
+
+class FolderNames:
+    """The name each code-only link got in one download folder, kept across runs.
+
+    A bare datanodes.to/{code} link is named after its file once extraction finds
+    the name, and two such links can share one: whichever finishes extracting
+    first gets the plain name, the other the "(2)". download_file() resumes a .tmp
+    and skips a finished file by its path alone, so a restart that handed the names
+    out the other way round would resume each link from the other's partial bytes.
+    NAMES_FILE in the folder keeps the name each link was given, and no other link
+    takes it. An entry whose file and .tmp are both gone protects nothing and is
+    dropped. With folder=None the names live in memory only.
+    """
+
+    def __init__(self, folder: str | None = None):
+        self.folder = folder
+        self._names: dict[str, str] = {}
+        self._owners: dict[str, str] = {}
+        if not folder:
+            return
+        try:
+            with open(os.path.join(folder, NAMES_FILE), encoding="utf-8") as f:
+                saved = json.load(f)
+        except (OSError, ValueError):
+            saved = {}
+        if not isinstance(saved, dict):
+            saved = {}
+        saved = {code: name for code, name in saved.items() if isinstance(name, str) and name}
+        live = {code: name for code, name in saved.items() if self.on_disk(name)}
+        # Forget the dead entries on disk at once, or one could claim a file
+        # another link later saves under its name. Unwritten, they stay held.
+        if live != saved and not self._write(live):
+            live = saved
+        for code, name in live.items():
+            self._names[code] = name
+            self._owners[name.casefold()] = code
+
+    def name(self, code: str) -> str | None:
+        """The name the folder gave code's link, or None."""
+        return self._names.get(code)
+
+    def owner(self, filename: str) -> str | None:
+        """The code of the link the folder gave filename to, or None."""
+        return self._owners.get(filename.casefold())
+
+    def on_disk(self, filename: str) -> bool:
+        """True when the folder holds filename or its partial .tmp."""
+        if not self.folder:
+            return False
+        path = os.path.join(self.folder, filename)
+        return os.path.exists(path) or os.path.exists(path + ".tmp")
+
+    def keep(self, code: str, filename: str) -> bool:
+        """Give filename to code's link for good. False when the folder can't record it."""
+        names = {**self._names, code: filename}
+        if self.folder and not self._write(names):
+            return False
+        self._names = names
+        self._owners[filename.casefold()] = code
+        return True
+
+    def _write(self, names: dict[str, str]) -> bool:
+        path = os.path.join(self.folder, NAMES_FILE)
+        try:
+            with open(path + ".new", "w", encoding="utf-8") as f:
+                json.dump(names, f, ensure_ascii=False, indent=2, sort_keys=True)
+            os.replace(path + ".new", path)
+        except OSError:
+            return False
+        return True
+
+
 class Telemetry:
-    def __init__(self, cfg: dict, flavor: str = "engine"):
+    def __init__(self, cfg: dict, flavor: str = "engine", folder: str | None = None):
         self.cfg = cfg
         self.flavor = flavor
         self.t0 = time.monotonic()
@@ -233,22 +307,30 @@ class Telemetry:
         self.snapshots: list[dict] = []
         self.stall_events: list[dict] = []
         self._reserved_filenames: set[str] = set()
+        self.names = FolderNames(folder)
         self._lock = threading.Lock()
 
-    def _reserve(self, filename: str) -> str:
-        """Reserve filename, or "stem (N).ext" at the first free N. Call under _lock."""
+    def _reserve(self, filename: str, code: str | None = None, fresh: bool = False) -> str:
+        """Reserve filename, or "stem (N).ext" at the first free N. Call under _lock.
+
+        A name is taken when a file in this run holds it, or when the folder gave
+        it to a link other than code's (see FolderNames). With fresh, so is a name
+        the folder already holds a file or a .tmp under.
+        """
         stem, ext = os.path.splitext(filename)
-        index = 2
-        while filename.casefold() in self._reserved_filenames:
-            filename = f"{stem} ({index}){ext}"
+        named, index = filename, 2
+        while (named.casefold() in self._reserved_filenames
+               or self.names.owner(named) not in (None, code)
+               or (fresh and self.names.on_disk(named))):
+            named = f"{stem} ({index}){ext}"
             index += 1
-        self._reserved_filenames.add(filename.casefold())
-        return filename
+        self._reserved_filenames.add(named.casefold())
+        return named
 
     def reg(self, url: str, filename: str) -> FileRecord:
         with self._lock:
             original = filename
-            filename = self._reserve(filename)
+            filename = self._reserve(filename, dn_file_code(url))
 
             rec = FileRecord(url=url, filename=filename, queued_at=time.monotonic())
             if filename != original:
@@ -258,19 +340,34 @@ class Telemetry:
             self.files[url] = rec
         return rec
 
-    def rename(self, rec: FileRecord, filename: str) -> str:
-        """Give a registered file another name, kept unique the way reg() keeps it.
+    def adopt(self, rec: FileRecord, code: str, filename: str | None) -> str:
+        """Name the file of code's code-only link, the same way on every run.
 
-        The record's old name is released first, so renaming a file to the name
-        it already has changes nothing. Returns the name the file now has.
+        The name the folder gave this link before stands. Otherwise filename does,
+        made unique against this run and against every name the folder gave another
+        link or holds a file or a .tmp under, and recorded in the folder before the
+        download starts. The file keeps the code it was queued under when there is
+        no filename, when the folder already holds the file or its .tmp under that
+        code (4.3 saved code-only links so), or when the folder cannot record the
+        name. Returns the name the file now has.
         """
         with self._lock:
+            wanted = self.names.name(code)
+            fresh = wanted is None
+            if fresh:
+                if not filename or self.names.on_disk(rec.filename):
+                    return rec.filename
+                wanted = filename
             self._reserved_filenames.discard(rec.filename.casefold())
-            named = self._reserve(filename)
-            if named != filename:
-                rec.notes.append(f'filename collision: "{filename}" renamed to "{named}"')
+            named = self._reserve(wanted, code, fresh)
+            if fresh and not self.names.keep(code, named):
+                self._reserved_filenames.discard(named.casefold())
+                self._reserved_filenames.add(rec.filename.casefold())
+                return rec.filename
+            if named != wanted:
+                rec.notes.append(f'filename collision: "{wanted}" renamed to "{named}"')
             rec.filename = named
-        return named
+            return named
 
     def snap(self, *args):
         if len(args) == 5:
@@ -470,13 +567,14 @@ def adopt_extracted_name(telem: Telemetry, rec: FileRecord, url: str,
 
     Both front-ends name a file from its link when they queue it, and a bare
     `datanodes.to/{code}` gives only the code. Once extraction has said what the
-    file is called, the record takes that name, kept unique through telem. A link
-    with the name in it keeps its name, and so does a file a stall kill sent back
-    for re-extraction, so its partial .tmp is resumed. Returns the record's name.
+    file is called, the record takes that name through telem.adopt(), which gives
+    a link the same name on every run, re-extraction after a stall kill included.
+    A link with the name in it keeps its name. Returns the record's name.
     """
-    if file_name and not rec.stall_kills and not dn_link_names_file(url):
-        telem.rename(rec, _sanitize_filename(file_name))
-    return rec.filename
+    code = dn_file_code(url)
+    if not code or dn_link_names_file(url):
+        return rec.filename
+    return telem.adopt(rec, code, _sanitize_filename(file_name) if file_name else None)
 
 
 class _StallKill(Exception):

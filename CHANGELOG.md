@@ -87,11 +87,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   step-1 form's `fname`, or from the step-2 heading, and a link with only its code
   takes it, kept unique like any other name. The page also holds a bare `fname` input
   outside every form that reads "Download", so only the form's own field counts. A
-  link with the name in it keeps its name, and a file sent back for re-extraction
-  after a stall kill keeps the name its partial `.tmp` has. Measured on the live site:
-  the 13 MB test file now lands under its real name, at the same size and SHA-256 as
-  before. `tests/test_datanodes_file_names.py` covers the link shapes, the name on
-  both steps and both front-ends.
+  link with the name in it keeps its name. Two such links can share a name, and the
+  one that finishes extracting first gets the plain one, while a download resumes its
+  `.tmp` by path alone. So the download folder records the name each code-only link
+  got, in `.moondownloader-names.json`: a restart gives every link its name again,
+  re-extraction after a stall kill included, and never hands it another link's
+  partial or finished file. A new name also passes over every file already in the
+  folder, and a download 4.3 saved under its code keeps the code. Measured on the live
+  site: the 13 MB test file now lands under its real name, at the same size and
+  SHA-256 as before. `tests/test_datanodes_file_names.py` covers the link shapes, the
+  name on both steps, both front-ends and a restart that flips the extraction order.
 
 ### Security
 - **The CI workflows ask for a read-only token.** `lint.yml`, `web-syntax-check.yml`
