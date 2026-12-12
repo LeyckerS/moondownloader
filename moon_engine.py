@@ -255,8 +255,7 @@ class Engine:
                     self._inc("_ok")
                     spd = f"  ({rec.avg_mbs:.1f} MB/s)" if rec.avg_mbs > 0 else ""
                     self.log(f"    ✓  Saved: {filename}{spd}", "ok")
-                    rec.status="ok"; self._add_finished_size(rec)
-                    mark_done_fn(); self._inc("_dl_done")
+                    self._mark_finished(rec); mark_done_fn(); self._inc("_dl_done")
                 elif msg == "stall_killed" and self._get("_stop_flag"):
                     rec.status = "stopped"
                     self.log(f"    stop: {filename} interrupted; partial file kept", "warn")
@@ -607,15 +606,18 @@ class Engine:
         with self._lock:
             self._tracked[rec.url] = rec
 
-    def _add_finished_size(self, rec):
-        """Count a finished file's size into the ETA's average.
+    def _mark_finished(self, rec):
+        """Set a downloaded file ok and count its size into the ETA's average.
 
-        done_bytes is what reached the disk, so the larger of the two holds even
-        when file_bytes is only a resume offset (see _known_size()).
+        Both happen in one hold of the lock that snapshot() reads statuses under,
+        so a snapshot sees the file either still in flight or counted, never
+        neither. done_bytes is what reached the disk, so the larger of the two
+        holds even when file_bytes is only a resume offset (see _known_size()).
         """
         size = max(rec.file_bytes, rec.done_bytes)
-        if size > 0:
-            with self._lock:
+        with self._lock:
+            rec.status = "ok"
+            if size > 0:
                 self._done_size_sum += size
                 self._done_size_count += 1
 
@@ -798,7 +800,9 @@ class Engine:
             ok       = self._ok; fail = self._fail
             kills    = self._kills; dls = self._dls
             snap     = list(self._bytes_acc)
-            tracked_records = list(self._tracked.values())
+            # Statuses are read inside the lock: _mark_finished() sets "ok" and
+            # counts the file's size in one hold of it.
+            tracked_records = [(r.status, r) for r in self._tracked.values()]
             done_size_sum = self._done_size_sum; done_size_count = self._done_size_count
 
         if not running:
@@ -836,12 +840,12 @@ class Engine:
         files_remaining  = dl_tot - dl_done
         if mbs_eta > 0.1 and files_remaining > 0:
             # calculate average file size: the files this run has finished, counted
-            # by _add_finished_size() as they finished, and the known sizes of the
+            # by _mark_finished() as they finished, and the known sizes of the
             # files still in flight
             avg_file = done_size_sum
             known_counter = done_size_count
-            for record in tracked_records:
-                if record.status in ("ok", "fail", "aborted", "stopped"):
+            for status, record in tracked_records:
+                if status in ("ok", "fail", "aborted", "stopped"):
                     continue
                 size = self._known_size(record)
                 if size > 0: # if we know the amount of total bytes the download will take
@@ -854,8 +858,8 @@ class Engine:
 
             dl_size_left = 0
             tracked_active_count = 0
-            for record in tracked_records:
-                if record.status in ("ok", "fail", "aborted", "stopped"):
+            for status, record in tracked_records:
+                if status in ("ok", "fail", "aborted", "stopped"):
                     continue
 
                 tracked_active_count += 1
