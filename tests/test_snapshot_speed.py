@@ -16,19 +16,22 @@ Nothing here sleeps. The sample timestamps are placed relative to a single
 
     speed_mbs  = bytes in the trailing 3.0 s / min(3.0, elapsed) / 1e6
     eta_s      = bytes left / (bytes in the trailing 10 s / min(10, elapsed))
-    bytes left = (file_bytes - done_bytes) of every file still in flight
-                 + files not picked up yet * the average known file size
+    bytes left = file_bytes - done_bytes of every file in flight, or the average
+                 known size while its size is unknown or already passed
+                 + files not picked up yet * the average known size
+    average    = over the files finished this run and the known sizes in flight
 """
 from __future__ import annotations
 
 import ast
+import asyncio
 import pathlib
 import time
 
 import pytest
 
 import moon_engine
-from moon_engine import Engine, FileRecord
+from moon_engine import Engine, FileRecord, RunFatalControl
 
 MB = 1_000_000
 
@@ -55,6 +58,30 @@ def _engine_at_2_mbs() -> Engine:
     return e
 
 
+def _finish(e: Engine, monkeypatch, tmp_path, sizes) -> None:
+    """Finish one file per size through the engine's own `_do_dl`, as a run does.
+
+    The transfer is stubbed to a completed one that leaves the record the way
+    `download_file()` does on success: sized, and every byte done.
+    """
+    size_of = {f"done{i}": size for i, size in enumerate(sizes)}
+
+    async def completed(proxy_url, cookies, dest, rec, *args, **kwargs):
+        rec.file_bytes = rec.done_bytes = size_of[rec.url]
+        return True, "ok", 0
+
+    monkeypatch.setattr(moon_engine, "download_file", completed)
+
+    async def run():
+        for url in size_of:
+            rec = FileRecord(url=url, filename=f"{url}.bin")
+            await e._do_dl(url, "", rec.filename, url, rec, {}, asyncio.Semaphore(1),
+                           str(tmp_path), None, lambda: None, [], asyncio.Queue(),
+                           RunFatalControl())
+
+    asyncio.run(run())
+
+
 def test_snapshot_speed_is_the_window_average_in_decimal_mb():
     # 3 MB inside the trailing window, the span clamped to 3.0 s because the
     # run started long ago, so 3 MB / 3.0 s = 1.0 MB/s. Neither the peak of a
@@ -77,15 +104,14 @@ def test_snapshot_speed_uses_elapsed_time_until_the_window_fills(monkeypatch):
     assert got == pytest.approx(2.0)
 
 
-def test_snapshot_eta_reads_its_speed_back_at_the_same_1e6():
+def test_snapshot_eta_reads_its_speed_back_at_the_same_1e6(monkeypatch, tmp_path):
     # One 3 MB file finished and two not picked up yet, at 2.0 MB/s: 6 MB
     # left, 3 s. The ETA turns its MB/s rate back into bytes, so it reads 3 s
     # under either divisor; what it catches is the divisor being changed on
     # one side only.
     e = _engine_at_2_mbs()
-    e._tracked["done"] = FileRecord(url="done", filename="done.bin", status="ok",
-                                    file_bytes=3 * MB, done_bytes=3 * MB)
-    e._dl_done, e._dl_total = 1, 3
+    e._dl_total = 3
+    _finish(e, monkeypatch, tmp_path, [3 * MB])
 
     assert e.snapshot()["metrics"]["eta_s"] == pytest.approx(3.0)
 
@@ -153,6 +179,49 @@ def test_snapshot_eta_counts_files_not_picked_up_yet():
     e._dl_total = 100
 
     assert e.snapshot()["metrics"]["eta_s"] == 5000.0
+
+
+def test_snapshot_eta_survives_clearing_finished_rows(monkeypatch, tmp_path):
+    """Clearing finished rows mid-run must not take the ETA's average file size along.
+
+    A download without Content-Length learns its size only when it finishes, so the
+    finished rows can hold every size the average has. Four of ten files finished at
+    100 MB and two are in flight with no size yet: those two and the four still queued,
+    at the 100 MB average and 2 MB/s, are 300 s, before the GUI's clear button and
+    after it. Read off `_tracked` alone, the average left with the cleared rows and
+    the ETA fell to 0.
+    """
+    e = _engine_at_2_mbs()
+    e._dl_total = 10
+    _finish(e, monkeypatch, tmp_path, [100 * MB] * 4)
+    for i in range(2):
+        e._tracked[f"f{i}"] = FileRecord(url=f"f{i}", filename=f"f{i}.bin",
+                                         status="downloading")
+
+    assert e.snapshot()["metrics"]["eta_s"] == 300.0
+    e.clear_files()
+    assert e.snapshot()["metrics"]["eta_s"] == 300.0
+
+
+def test_snapshot_eta_counts_a_size_already_passed_as_unknown():
+    """A resumed download whose HTTP 206 had no Content-Length must not cancel out the
+    bytes other files still have to fetch.
+
+    `download_file()` sizes a file as Content-Length plus the resume offset, so this
+    one, resumed at 100 MB, records file_bytes = 100 MB while done_bytes grows past it.
+    At 150 MB done, file_bytes - done_bytes is -50 MB: it cancelled the other file's
+    50 MB and the ETA read 0. Counted as unknown it adds the average known size instead,
+    the other file's 100 MB: 150 MB at 2 MB/s, 75 s.
+    """
+    e = _engine_at_2_mbs()
+    e._tracked["sized"] = FileRecord(url="sized", filename="sized.bin", status="downloading",
+                                     file_bytes=100 * MB, done_bytes=50 * MB)
+    e._tracked["resumed"] = FileRecord(url="resumed", filename="resumed.bin",
+                                       status="downloading",
+                                       file_bytes=100 * MB, done_bytes=150 * MB)
+    e._dl_total = 2
+
+    assert e.snapshot()["metrics"]["eta_s"] == 75.0
 
 
 def test_no_mib_divisor_is_left_in_the_engine():
