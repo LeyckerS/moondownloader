@@ -198,6 +198,16 @@
             </button>
           </div>
 
+          <!-- Off by default: Chrome works off-screen. On, its window opens on the
+               desktop the way it always did, to watch a host's pages. -->
+          <label class="toggle" for="showChrome">
+            <span class="s-label" data-i18n="show_chrome">Show Chrome</span>
+            <span class="s-hint" data-i18n="show_chrome_hint">diagnostics</span>
+            <input type="checkbox" id="showChrome" role="switch">
+            <span class="switch" aria-hidden="true"></span>
+            <span class="scope-note" data-i18n="show_chrome_note">off: Chrome works off-screen · on: watch its pages, tick a captcha by hand</span>
+          </label>
+
           <div class="row labelled">
             <span class="in-label">
               <svg viewBox="0 0 16 16"><circle cx="5" cy="8" r="3"/><path d="M8 8h6.5M11 8v2.6M13.3 8v2.2"/></svg>

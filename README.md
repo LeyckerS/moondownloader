@@ -218,7 +218,7 @@ The two providers stopped having anything in common, so the app stopped pretendi
 | **Browser** | yes — pages on one window, one identity | only for links `/go` refuses |
 | **Captcha** | Turnstile: auto-solve, manual fallback | Turnstile since Aug 2026, same auto-solve |
 | **Cost per link** | seconds | ~0.25 s over HTTPS, ~7 s through the browser |
-| **Settings** | `Pages`, `Captcha wait`, Chrome path, API key | nothing to tune |
+| **Settings** | `Pages`, `Captcha wait`, Chrome path, `Show Chrome`, API key | nothing to tune |
 
 **This changed in V4.** fuckingfast put Cloudflare Turnstile in front of
 `POST /f/<id>/go` in August 2026: without a `cf-turnstile-response` token the endpoint answers
@@ -306,6 +306,7 @@ Open `web/index.html` in Chrome or Edge. It boots in **demo mode** with a synthe
 | **Pages** | 1 – 8 | 8 | datanodes | Tabs on the shared Chrome window — not separate windows |
 | **Captcha** | 30 – 600 s | 30 | datanodes | Manual Turnstile wait |
 | **Chrome** | path | autodetect | datanodes | `chrome.exe` to drive over CDP |
+| **Show Chrome** | off / on | off | datanodes | Off: Chrome works off-screen. On: its window opens on screen, to watch a host's pages or tick a captcha by hand |
 | **API key** | string | — | datanodes | Premium key → direct JSON, no browser, no captcha |
 
 > Fewer DL streams means more bandwidth per file; the pipe is still the ceiling.

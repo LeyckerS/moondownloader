@@ -86,9 +86,19 @@ python moon_cli.py \
   --streams 24
 ```
 
-The first `datanodes.to` link starts one shared Chrome instance. If Turnstile
-requires a manual solve, wait for it in that browser window; the shared browser
-and its clearance are reused for the rest of the run.
+The first `datanodes.to` link starts one shared Chrome instance, off-screen: its
+window is parked outside every monitor, so nothing opens on the desktop. Set
+`MOON_SHOW_CHROME=1` to put the window on screen instead, to watch a host's pages
+when a site change breaks the flow:
+
+```bash
+MOON_SHOW_CHROME=1 python moon_cli.py --urls datanodes-links.txt --output ./downloads/datanodes
+```
+
+In `cmd.exe`, run `set MOON_SHOW_CHROME=1` first. If Turnstile requires a manual
+solve, it can only be done with the window on screen: hidden, the extractor stops
+after its automatic clicks and says so. The shared browser and its clearance are
+reused for the rest of the run.
 
 ### Mixed batch
 
@@ -146,7 +156,8 @@ also writes `failed_links.txt` there.
 | `--retries` | `Retries` | Both control extraction retries. |
 | `--proxies` | — | The CLI reads a proxy-list file; it is not a GUI panel setting. |
 
-The CLI does not expose GUI `Pages`, `Captcha s`, `Chrome`, or `API key` controls
-as command-line flags. It reads the same extraction-related environment variables
-directly; see [Configuration](CONFIGURATION.md#environment-variables) for their
-current names and defaults.
+The CLI does not expose GUI `Pages`, `Captcha s`, `Chrome`, `Show Chrome`, or
+`API key` controls as command-line flags. It reads the same extraction-related
+environment variables directly (`MOON_SHOW_CHROME=1` for `Show Chrome`); see
+[Configuration](CONFIGURATION.md#environment-variables) for their current names
+and defaults.

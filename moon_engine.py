@@ -124,6 +124,8 @@ class Engine:
             "dn_captcha": 30,
             "dn_chrome":  _moon_extract.CHROME_PATH or (_moon_extract.find_chrome() or ""),
             "dn_apikey":  DN_API_KEY,
+            # Off unless asked for: Chrome works off-screen (see moon_extract.SHOW_CHROME).
+            "dn_show_chrome": _moon_extract.SHOW_CHROME,
         }
 
         self._lock       = threading.Lock()
@@ -737,6 +739,9 @@ class Engine:
         for key in ("out_folder", "dn_chrome", "dn_apikey"):
             if isinstance(cfg.get(key), str):
                 self._cfg[key] = cfg[key].strip() if key != "dn_apikey" else cfg[key]
+        # Only a JSON boolean moves the switch: the string "false" is truthy.
+        if isinstance(cfg.get("dn_show_chrome"), bool):
+            self._cfg["dn_show_chrome"] = cfg["dn_show_chrome"]
         return dict(self._cfg)
 
     def start(self, cfg: dict) -> dict:
@@ -775,7 +780,8 @@ class Engine:
             lanes=eff["dn_pages"],
             chrome_path=eff["dn_chrome"],
             api_key=eff["dn_apikey"],
-            captcha_wait=eff["dn_captcha"])
+            captcha_wait=eff["dn_captcha"],
+            show_chrome=eff["dn_show_chrome"])
 
         self._proxies, skipped = _PROXY_POOL.load(self.proxy_path, is_default=True)
 
@@ -785,7 +791,8 @@ class Engine:
                  f"{'' if applied['curl_cffi'] else '  ✗ curl_cffi MISSING'}"
                  f"   ·   datanodes: {applied['lanes']} pages, captcha {applied['captcha_wait']}s"
                  f"{', API key' if applied['api_key'] else ''}", "dim")
-        self.log(f"   chrome: {applied['chrome']}", "dim")
+        self.log(f"   chrome: {applied['chrome']}  ·  "
+                 f"{'window shown' if applied['show_chrome'] else 'window hidden'}", "dim")
         if self._proxies or skipped:
             self.log(f"   proxies: {self._proxies} loaded, {skipped} skipped — rotating per download", "info")
         self.log(f"   stall < {STALL_MIN_MBS} MB/s  ·  grace {STALL_GRACE_S}s  ·  max {STALL_MAX_KILL} kill", "dim")

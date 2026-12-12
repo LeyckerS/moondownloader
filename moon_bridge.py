@@ -61,7 +61,8 @@ DEBUG = os.environ.get("MOON_DEBUG", "0").strip().lower() not in (
 
 SETTINGS_KEYS = (
     "out_folder", "mode", "workers", "dl_streams", "retries",
-    "dn_pages", "dn_captcha", "dn_chrome", "dn_apikey", "links_text", "lang",
+    "dn_pages", "dn_captcha", "dn_chrome", "dn_apikey", "dn_show_chrome",
+    "links_text", "lang",
 )
 
 EDGE_CANDIDATES = (
@@ -159,6 +160,7 @@ class Api:
         settings.setdefault("out_folder", self.engine._cfg["out_folder"])
         settings.setdefault("dn_chrome", self.engine._cfg["dn_chrome"])
         settings.setdefault("dn_apikey", self.engine._cfg["dn_apikey"])
+        settings.setdefault("dn_show_chrome", self.engine._cfg["dn_show_chrome"])
         return {"version": VERSION, "have_curl": HAVE_CURL_CFFI, "settings": settings}
 
     # ── engine ─────────────────────────────────────────────────────────────

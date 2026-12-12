@@ -41,7 +41,17 @@ Turnstile is refusing the browser, not the account.
 - Lower **Pages** to 1–2. Many tabs solving challenges at once from one IP looks like
   a farm.
 - Solve one manually if it asks: the clearance lands in the persistent profile and the
-  rest of the session reuses it.
+  rest of the session reuses it. Turn **Show Chrome** on first (`MOON_SHOW_CHROME=1` for
+  the CLI): by default the window is off-screen, and the extractor does not wait for a
+  tick nobody can see.
+
+## A host's page flow broke: watch what Chrome does
+
+Chrome works off-screen by default. When links that used to work start failing at
+extraction, turn **Show Chrome** on in the datanodes panel (or set `MOON_SHOW_CHROME=1`
+for the CLI), run one link, and watch its pages: a new button, a different step or a
+challenge that no longer clears shows up there. `MOON_DEBUG=1` adds the extractor's own
+trace to the console. Turn it off again for normal runs.
 
 ## Chrome opens even though I only pasted fuckingfast links
 
