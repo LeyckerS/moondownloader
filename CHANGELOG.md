@@ -5,13 +5,153 @@ All notable changes to Moon Downloader will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-> **Versioning.** The public releases are **V1** (tag `v14.1`), **V2** (tag `v2.0`) and
-> **V3** (tag `v3.0`). V2 is where the numbering reset: the 14.x and 15.0 entries below keep
+> **Versioning.** The public releases are **V1** (tag `v14.1`), **V2** (tag `v2.0`),
+> **V3** (tag `v3.0`) and the **V4** line (`v4.0` onward). V2 is where the numbering reset: the 14.x and 15.0 entries below keep
 > the numbers they shipped with, and `v14.1` keeps its tag so its download link never
 > breaks. V3 is a major because the interface was rebuilt, not because the engine changed —
 > extraction, downloading and the CLI are the same code they were in 2.1.
 
 ## [Unreleased]
+
+## [4.3] — 2026-12-09
+
+A repair release. datanodes.to redesigned its download page, and on 4.2 every
+datanodes link fails after the 7-minute step-2 budget; 4.3 extracts from the new
+page and keeps the tab on the site. The rest is accounting and CI — a COMPLETED
+card that looked finished when most files had failed, a stall-killed link counted
+twice as extracted, environment variables that could stop the program at import, a
+live speed in MiB/s beside an average in MB/s, and a CI job that renders the GUI —
+plus three Dependabot pins. Every entry except the datanodes fix and the pins came
+from an outside contributor.
+
+### Added
+- **CI renders the GUI on every change under `web/`.** `node --check web/app.js`
+  proves the file parses and nothing more: a page can parse and still throw while
+  the mock engine fills, grow wider than the viewport or never draw its rows. A
+  `render-gui` job now runs `render_gui.py` in headless Chromium and uploads the
+  screenshots whether it passes or fails, since a failing run is the one worth
+  looking at. It also watches `render_gui.py`, `requirements.txt` and
+  `constraints.txt`, because a Playwright bump changes what the render produces.
+  `render_gui.py` now names the viewport that broke, keeps a `*_broken.png` and
+  carries on to the next size instead of stopping on a raw `TimeoutError`, and
+  `tests/test_web_gui_workflow.py` guards the wiring.
+  Thanks to [@harsh-thakkar7](https://github.com/harsh-thakkar7) (#179, #195).
+
+### Changed
+- **`constraints.txt` pins moved** to `curl_cffi==0.16.3`, `greenlet==3.5.6` and
+  `playwright==1.63.0` (Dependabot, #187, #188, #209). The ranges in
+  `requirements.txt` are unchanged. Playwright 1.63 uses its own Chromium build, so
+  if datanodes may need the fallback browser (no Chrome or Edge installed), run
+  `playwright install chromium` again after reinstalling with the constraints file.
+
+### Fixed
+- **datanodes.to links download again after the site's redesign.** Step 2 is now a
+  two-lane panel: "Free download" beside a Premium lane whose link reads "Download now".
+  The step-2 finder pressed "Free download", and once that button turned into a countdown
+  the only label left that read like a download was the Premium link, so it pressed that
+  too. The tab left for `/premium` and every datanodes link failed after the 7-minute
+  step-2 budget. A control that navigates (a link with a real `href`) or is labelled
+  Premium or torrent is never pressed now, and only the first line of a label counts,
+  since the buttons carry a subtitle. The file URL now comes back as JSON from the page's
+  own `download2` POST, after which the page navigates to it: the extractor takes the URL
+  from that answer, whatever the file host's URL looks like, and an answer without a URL
+  ends the attempt at once. Measured on the live site: extraction in about
+  15 s, and a 13,025,749-byte test file downloaded through `moon_cli.py` matching the
+  size the page advertises.
+- **datanodes extraction keeps the tab on datanodes.** Folded in from #196: a top-level
+  navigation anywhere but datanodes or a Cloudflare challenge is blocked, so an ad cannot
+  take the tab and the step-2 token with it. The navigation is aborted rather than failed
+  (#196 used `blockedbyclient`): any other error makes Chrome commit its error page over
+  step 2, which loses the page just as the ad would have. The page's own handoff to the
+  file host is blocked as well (its URL is in the `download2` answer), so Chrome never
+  downloads a copy of the file next to the engine's. That is also why #196's
+  `MOON_DN_BLOCK_SPAM_NAV=0` opt-out is not kept: switching the block off would hand the
+  file to Chrome.
+- **A run where most files failed looked finished.** The COMPLETED card counts every
+  file the engine is done with, failures included, so a run where 46 of 58 files
+  failed read `58 / 58` over a full green bar while the pipeline said "finished". The
+  number still counts progress, but once anything has failed the COMPLETED number and
+  its bar, the DOWNLOAD bar and the top progress bar turn the failure colour, and the
+  finished pipeline reads `completed with failures · 12 ok · 46 failed`. A run with no
+  failures looks exactly as before. `tests/test_snapshot.py` pins the counts the GUI
+  reads for all-success, mixed and all-failed runs. Thanks to
+  [@AfsarArif](https://github.com/AfsarArif) (#117, #180).
+- **A stall-killed link was counted twice as extracted.** A stall kill re-queues the
+  same link for extraction, and the worker counted `_url_done` once per queue entry,
+  so after any stall kill the GUI's extraction counter read `2 / 1` for the rest of
+  the run. The CLI never had the bug: it counts by record, through `mark_extraction`.
+  A re-extraction pass no longer counts again.
+  `tests/test_extract_done_accounting.py` drives a real stall against a loopback host
+  that trickles its body: `extract_done` came out 2 for one link, and is now 1. Found
+  while reproducing #178. Thanks to
+  [@harsh-thakkar7](https://github.com/harsh-thakkar7) (#205).
+- **An empty or malformed environment variable killed the program at import.**
+  `docs/CONFIGURATION.md` calls every variable optional, but `MOON_CDP_PORT`,
+  `MOON_DN_LANES` and `MOON_DN_CAPTCHA_WAIT` were parsed at module level with a bare
+  `int()` or `float()`. A value that would not cast raised `ValueError` before
+  argument parsing, so even `--help` died, and the empty string is such a value: it is
+  what an empty CI variable, a blank line in a sourced `.env` and PowerShell's
+  `$env:X = ""` all hand over. Each now falls back to its documented default and is
+  clamped into its valid range, and `configure()` parses its arguments the same way.
+  `MOON_DEBUG=0` also switched tracing on, because any non-empty value counted; `0`,
+  `no`, `off` and `false` now switch it off, in `moon_extract.py` and
+  `moon_bridge.py` alike. `tests/test_env_config.py` sets each variable in a real
+  subprocess. Thanks to [@harsh-thakkar7](https://github.com/harsh-thakkar7) (#193).
+- **A downloading file's speed was in MiB/s and its final average in MB/s.** Both are
+  labelled MB/s, but the live rate divided by 1,048,576 while the average, the reports
+  and `STALL_MIN_MBS` use 1,000,000, so a steady transfer's row read 3.8 MB/s and
+  jumped to 4.0 MB/s as it finished. The live rate now divides by 1,000,000 too; no
+  stall decision or ETA reads it. `tests/test_speed_units.py` drives `download_file`
+  with a scripted clock, and walks the AST so every `*_mbs` value stays divided by
+  `1e6`. This is the per-file half of #84. Thanks to
+  [@harsh-thakkar7](https://github.com/harsh-thakkar7) (#84, #194).
+
+## [4.2] — 2026-09-09
+
+A maintenance release. The change you will see most is in the CLI: its progress
+line now comes from the same snapshot the GUI reads, with an explicit
+extracting/downloading phase. The rest is accounting, one GUI note and CI — a
+write buffer counted twice, a slider that promised concurrency datanodes never
+gets, a syntax check for `web/`, two configuration files CI did not watch — plus
+the last four places that still said 14.x or 4.0. Every entry except the version
+strings and the Dependabot pins came from an outside contributor.
+
+### Added
+- **A CI syntax gate for `web/`** — a pull request touching only `web/` ran no
+  checks at all, so a missing brace in `app.js` would have merged green. A
+  one-job workflow now runs `node --check web/app.js` behind a `web/**` paths
+  filter and watches its own file; its first run, on the pull request that
+  added it, was the live proof the trigger fires. The heavier `render_gui.py`
+  screenshot check is tracked separately (#179). Thanks to
+  [@tunglambk](https://github.com/tunglambk) (#174, #176).
+- **A regression test for the `download_file` stub**, which fails when the engine
+  reaches the real downloader instead of the fixture — the gap #162 closed had no
+  test behind it. `run_engine` also gained a `mode` parameter: the no-Chrome suite
+  had only ever exercised link extraction, which is why the missing stub went
+  unseen. Thanks to [@harshvardhan60792](https://github.com/harshvardhan60792) (#160, #170).
+
+### Changed
+- **`moon_cli.py` drives its progress line from `Engine.snapshot()`** — the same
+  contract the GUI reads — instead of keeping a second copy of the byte-rate
+  arithmetic, the counters and the lock that guarded them. The line now names
+  its phase, `extracting done/total` while provider pages are being resolved and
+  `downloading done/total` while files transfer, and a snapshot identical to the
+  last one is not printed again, so a slow extraction no longer fills the
+  terminal with repeated zero-speed lines. Extraction progress is keyed by record
+  inside the engine, so a stall-killed URL that is re-extracted cannot advance
+  the count a second time, and the final summary and the 4.1 exit codes read the
+  engine's own `ok` and `fail` counts. Documented in `docs/CLI.md` ("Progress
+  output") and covered by `tests/test_cli_progress.py`. Thanks to
+  [@breezeFur](https://github.com/breezeFur) (#97, #154).
+- **`constraints.txt` pins moved** to `curl_cffi==0.16.2`, `cffi==2.1.1` and
+  `greenlet==3.5.5` (Dependabot, #181–#183). The ranges in `requirements.txt` are
+  unchanged.
+
+### Removed
+- **`Engine._LOG_MAX_LINES`** — defined once and read nowhere. Another constant
+  left over from when `moon_engine.py` was generated from a tkinter GUI; the log
+  ring is bounded by `collections.deque(maxlen=6000)` instead. Thanks to
+  [@mazi-eth](https://github.com/mazi-eth) (#80, #167).
 
 ### Fixed
 - **A completed file's final write buffer was counted twice in `bytes_acc`.**
@@ -19,9 +159,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the joined leftover buffer — so any transfer below the 16 MiB write buffer
   counted exactly double in `bytes_total`, the Downloaded card, the CLI totals
   and the ETA's average-file term. Measured before fixing: a 5 MiB transfer
-  recorded 10 MiB. The duplicate append (arrived with #150's write-buffering)
-  is gone, and nine regression tests pin every byte to exactly one entry —
-  with a negative control showing 6 of them fail on the unfixed code. Thanks
+  recorded 10 MiB. The duplicate append (there since 14.0 — #150 only rewrote
+  the line) is gone, and nine regression tests pin every byte to exactly one
+  entry — with a negative control showing 6 of them fail on the unfixed code. Thanks
   to [@snowyukitty](https://github.com/snowyukitty) (#172, #175).
 - **The `E501` comment in `ruff.toml` claimed line length was "handled above
   via line-length".** It is not handled anywhere: with `E501` switched off the
@@ -39,28 +179,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   a language switch. The cap itself is deliberately unchanged: several identities
   from one IP read as a bot farm to Turnstile. Thanks to
   [@yhuikzdtguioaert](https://github.com/yhuikzdtguioaert) (#83, #169).
-
-### Added
-- **A CI syntax gate for `web/`** — a pull request touching only `web/` ran no
-  checks at all, so a missing brace in `app.js` would have merged green. A
-  one-job workflow now runs `node --check web/app.js` behind a `web/**` paths
-  filter and watches its own file; its first run, on the pull request that
-  added it, was the live proof the trigger fires. The heavier `render_gui.py`
-  screenshot check is tracked separately (#179). Thanks to
-  [@tunglambk](https://github.com/tunglambk) (#174, #176).
-- **A regression test for the `download_file` stub**, which fails when the engine
-  reaches the real downloader instead of the fixture — the gap #162 closed had no
-  test behind it. `run_engine` also gained a `mode` parameter: the no-Chrome suite
-  had only ever exercised link extraction, which is why the missing stub went
-  unseen. Thanks to [@harshvardhan60792](https://github.com/harshvardhan60792) (#160, #170).
-
-### Removed
-- **`Engine._LOG_MAX_LINES`** — defined once and read nowhere. Another constant
-  left over from when `moon_engine.py` was generated from a tkinter GUI; the log
-  ring is bounded by `collections.deque(maxlen=6000)` instead. Thanks to
-  [@mazi-eth](https://github.com/mazi-eth) (#80, #167).
-
-### Fixed
 - **`docs-cli-check.yml` did not watch its own file on pull requests**, only on
   push, so an edit to that workflow arrived with an empty check list. With #165
   this completes the set: every configuration file that controls CI now triggers
@@ -73,6 +191,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   now in the filter. Verified on `main` with a commit touching `ruff.toml` alone:
   `Lint` fires, `Docs CLI Check` correctly does not. Thanks to
   [@nightcityblade](https://github.com/nightcityblade) (#164, #165).
+- **Four places still said 14.x or 4.0.** `SECURITY.md` listed the 14.x line as
+  the supported one, a numbering the project left behind at V2; `web/index.html`
+  and the `app.js` fallback and demo mode showed v4.0; the bug-report form
+  suggested `v14.1` as an example. They now say 4.x and v4.2, matching `VERSION`
+  in `moon_download.py`.
 
 ## [4.1] — 2026-08-12
 
