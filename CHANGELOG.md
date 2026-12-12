@@ -13,6 +13,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.5] — 2026-12-12
+
+A feature release. Chrome put its window on the desktop for every datanodes run;
+4.5 parks it off-screen, where its pages run as they do on screen, and a Show
+Chrome switch puts it back to watch a host's pages or tick a captcha by hand. Stop,
+pressed while datanodes links were extracting, could stay on "Closing…" for good;
+it now cancels every extraction and ends the run within a second. The rest is a
+unit fix: the GUI's Downloaded card and run summary counted GiB under a "GB"
+label. One entry came from an outside contributor.
+
 ### Added
 - **Chrome works off-screen now, and a Show Chrome switch puts it back on screen.**
   A datanodes run, or a fuckingfast link `/go` refuses, put Chrome's window on the
@@ -55,6 +65,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   run was still stopping a minute after Stop; it now ends within 0.2 s, with every
   Chrome process closed. `tests/test_stop_extraction.py` covers each case with Chrome
   stubbed.
+- **The GUI's Downloaded card and run summary counted GiB under a "GB" label.**
+  Both divided `bytes_total` by `2 ** 30`, while the GUI's phase line and the CLI's
+  progress line and closing summary divide by 1e9, so the card and the summary read
+  6.9% below the phase line and the CLI for the same bytes. All three GUI readouts
+  divide by 1e9 now. `tests/test_gui_gb_units.py` reads `web/app.js` and fails if a
+  `bytes_total` conversion divides by `2 ** 30` again. This closes #173. Thanks to
+  [@jay23606](https://github.com/jay23606) (#173, #216).
 
 ## [4.4] — 2026-12-12
 
