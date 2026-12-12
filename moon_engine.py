@@ -795,7 +795,7 @@ class Engine:
         # window, so the estimate does not jump with every swing of the speed.
         recent_eta = [(t, b) for t, b in snap if t > now - 10.0]
         if len(recent_eta) > 1:
-            span_eta = max(min(10.0, now - self._t0), 0.05)
+            span_eta = max(min(10.0, now - t0), 0.05)
             mbs_eta = sum(b for _, b in recent_eta) / span_eta / 1e6
         else:
             mbs_eta = 0.0
