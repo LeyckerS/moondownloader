@@ -33,7 +33,7 @@ body:
     attributes:
       label: Version
       description: Which version of MoonDownloader?
-      placeholder: "v4.5"
+      placeholder: "v4.6"
     validations:
       required: true
   - type: textarea
