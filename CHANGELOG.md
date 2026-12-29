@@ -13,6 +13,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `start.sh`, a Linux launcher that sets up Python and the dependencies with uv.
+
+### Fixed
+
+- The GUI window finds Chrome and Edge under their Linux package names.
+
 ## [4.6] — 2026-12-12
 
 A fix release. Completed counted the downloads Stop interrupted, and Stop threw

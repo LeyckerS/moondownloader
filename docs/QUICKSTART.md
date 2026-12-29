@@ -5,7 +5,8 @@ Extended version of the README quick start, for a first run.
 ## Requirements
 
 - **OS:** Windows 10 or 11 (primary). The GUI needs Edge or Chrome — both ship with
-  Windows. macOS/Linux run the engine and the CLI fine, `start.bat` is Windows-only.
+  Windows. Linux has `./start.sh` (needs [uv](https://docs.astral.sh/uv/)).
+  macOS runs the engine and the CLI fine, but has no launcher.
 - **Python:** 3.10 or newer
 - **Disk:** ~150 MB for the Playwright Chromium — only ever used as the datanodes
   fallback when no real Chrome is found. fuckingfast needs none of it.

@@ -3,8 +3,9 @@
 ## Does this work on macOS or Linux?
 
 The engine and the CLI do — they are Python + aiohttp + curl_cffi, plus Playwright for
-datanodes. `start.bat` is Windows-only, and the GUI needs a Chromium browser to host the
-`--app` window, so on macOS/Linux run `python moon_bridge.py --serve` and open the URL.
+datanodes. On Linux run `./start.sh` (needs [uv](https://docs.astral.sh/uv/)); without a
+Chromium browser for the `--app` window, the GUI opens in the default browser. macOS has no
+launcher: run `python moon_bridge.py --serve` and open the URL.
 datanodes also needs a real Chrome/Edge for Turnstile; `find_chrome()` already looks in
 the usual macOS and Linux locations.
 
