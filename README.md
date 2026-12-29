@@ -298,6 +298,17 @@ in [SECURITY.md](SECURITY.md).
 `start.bat` starts a loopback HTTP server and opens the GUI in **Edge** (or Chrome) with `--app`:
 a window with no tabs and no address bar. No native GUI dependency, nothing to guess.
 
+### Linux
+
+Install [uv](https://docs.astral.sh/uv/getting-started/installation/), then:
+
+```bash
+./start.sh            # GUI
+./start.sh --serve    # server only, prints the URL
+```
+
+The first run creates `.venv` and installs Python 3.12, the dependencies and Chromium.
+
 ### Manual
 
 ```bash

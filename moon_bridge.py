@@ -322,7 +322,8 @@ def find_chromium() -> str | None:
     for path in EDGE_CANDIDATES:
         if os.path.exists(path):
             return path
-    for name in ("msedge", "chrome", "chromium", "chromium-browser", "google-chrome"):
+    for name in ("msedge", "chrome", "chromium", "chromium-browser", "google-chrome",
+                 "google-chrome-stable", "microsoft-edge", "microsoft-edge-stable"):
         found = shutil.which(name)
         if found:
             return found
